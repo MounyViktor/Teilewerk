@@ -28,6 +28,7 @@ export function ExpensesList() {
 
   return (
     <>
+      <p className="back"><Link to="/mehr">‹ Mehr</Link></p>
       <div className="spread">
         <h1>Ausgaben</h1>
         <Link className="btn" to="/ausgaben/neu">+ Ausgabe</Link>

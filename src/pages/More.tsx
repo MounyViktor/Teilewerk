@@ -92,6 +92,7 @@ export function More() {
 
       <h2>App</h2>
       <div className="card list">
+        <Link to="/ausgaben" className="listrow"><span>Ausgaben (Einkäufe und Belege)</span><span aria-hidden="true">›</span></Link>
         <Link to="/vertraege" className="listrow"><span>Verträge</span><span aria-hidden="true">›</span></Link>
         <Link to="/vorlagen" className="listrow"><span>Vorlagen zum Herunterladen</span><span aria-hidden="true">›</span></Link>
         <Link to="/einstellungen" className="listrow"><span>Einstellungen (Rechnungsdaten)</span><span aria-hidden="true">›</span></Link>

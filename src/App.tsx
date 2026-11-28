@@ -15,8 +15,7 @@ const TABS = [
   { to: "/teile", label: "Lager", icon: "▦", match: (r: string) => r.startsWith("/teile") },
   { to: "/verkaeufe", label: "Verkäufe", icon: "⇄", match: (r: string) => r.startsWith("/verkaeufe") },
   { to: "/rechnungen", label: "Rechnungen", icon: "≣", match: (r: string) => r.startsWith("/rechnungen") },
-  { to: "/ausgaben", label: "Ausgaben", icon: "€", match: (r: string) => r.startsWith("/ausgaben") },
-  { to: "/mehr", label: "Mehr", icon: "⋯", match: (r: string) => ["/mehr", "/einstellungen", "/vorlagen", "/vertraege"].some((p) => r.startsWith(p)) },
+  { to: "/mehr", label: "Mehr", icon: "⋯", match: (r: string) => ["/mehr", "/einstellungen", "/vorlagen", "/vertraege", "/ausgaben"].some((p) => r.startsWith(p)) },
 ];
 
 function Page({ route }: { route: string }) {
