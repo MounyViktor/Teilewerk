@@ -61,7 +61,8 @@ function Page({ route }: { route: string }) {
 
 /** Auf dem iPhone trennt iOS die Daten von Safari und Home-Bildschirm-App. Deshalb gleich zu Beginn darauf hinweisen. */
 function InstallHint() {
-  const [show] = useState(() => isIos() && !isInstalled());
+  // Eingebettet in Budgetwerk (iframe) entscheidet die äußere App über den Hinweis.
+  const [show] = useState(() => window.self === window.top && isIos() && !isInstalled());
   if (!show) return null;
   return (
     <div className="notice err">
