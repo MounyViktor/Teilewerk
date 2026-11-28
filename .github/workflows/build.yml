@@ -1,0 +1,28 @@
+name: Build
+
+# Baut die App bei jedem Push und legt den fertigen Ordner „dist“ als Download ab
+# (Actions → letzter Lauf → Artifacts → teilewerk-dist). Diesen Ordner wie gewohnt
+# bei Cloudflare Pages hochladen. Veröffentlicht wird hier nichts automatisch.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teilewerk-dist
+          path: dist
