@@ -107,3 +107,6 @@
 .tw a { color: #B9A6FF; }
 .tw a.plain, .tw .listrow { color: inherit; }
 .tw .stats .card { overflow-wrap: anywhere; hyphens: auto; min-width: 0; }
+/* Links, die wie Knöpfe aussehen, behalten die Knopf-Schriftfarbe */
+.tw a.btn:not(.secondary) { color: #121212; }
+.tw a.btn.secondary { color: #FFF; }
