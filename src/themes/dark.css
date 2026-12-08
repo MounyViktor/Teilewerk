@@ -1,0 +1,29 @@
+/* Eigenständiges Teilewerk im Budgetwerk-Look (dunkel, schlicht, Mint).
+   Ergänzt styles.css; die Teilewerk-eigenen Bausteine stehen in werkstatt.css. */
+:root { color-scheme: dark; }
+html, body { background: #121212; background-image: none; color: #FFF; }
+h1, h2, .stat { font-stretch: 100%; text-transform: none; font-weight: 400; }
+h1 { font-weight: 300; font-size: clamp(40px, 11.5vw, 64px); line-height: 1; letter-spacing: -.045em; margin: 18px 0 18px; color: #FFF; }
+.back + h1, .back + .spread h1 { font-size: clamp(30px, 8.4vw, 46px); line-height: 1.04; }
+h2 { font-size: 24px; letter-spacing: -.035em; margin: 26px 0 10px; color: #FFF; }
+.stat { font-size: 28px; letter-spacing: -.04em; }
+.back a { color: #FFF; }
+
+.card { background: #1C1C1C; border: 1px solid #262626; border-radius: 24px; color: #FFF; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.stats .card { background: #1C1C1C; color: #FFF; }
+.stats .muted, .muted { color: #A7A7A7; }
+.listrow, .list > a:not(.listrow) { border-bottom-color: #2A2A2A; }
+
+/* Knöpfe wie in Budgetwerk */
+.btn, button { background: #FFF; border: 1px solid #FFF; color: #121212; font-weight: 600; letter-spacing: -.01em; }
+.card .btn:not(.secondary), .card button:not(.secondary):not(.danger), fieldset button:not(.secondary):not(.danger) { background: #FFF; border-color: #FFF; color: #121212; }
+.btn.secondary, button.secondary { background: transparent; color: #FFF; border-color: #535353; }
+main > .actions .btn.secondary, main > .spread .btn.secondary, main > .spread .row .btn.secondary, main > .row .btn.secondary { color: #FFF; border-color: #535353; }
+main > .actions .btn:not(.secondary), main > .actions button:not(.secondary) { background: #3EF0B1; border-color: #3EF0B1; color: #121212; }
+button.danger { background: transparent; border-color: #FF6B81; color: #FF6B81; }
+main > button.danger { background: #1C1C1C; border-color: #3A2026; }
+
+/* Navigation */
+.tabs { background: rgba(18, 18, 18, .94); border: 1px solid #262626; box-shadow: 0 -2px 20px rgba(0, 0, 0, .5); }
+.tabs a { color: #B3B3B3; font-weight: 500; }
+.tabs a.active { background: #3EF0B1; color: #121212; font-weight: 700; }

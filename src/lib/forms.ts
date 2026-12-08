@@ -305,7 +305,7 @@ function renderKaufvertrag(sh: Sheet, s: Settings, logo?: ArrayBuffer) {
 
 function renderAnkauf(sh: Sheet, s: Settings, logo?: ArrayBuffer) {
   sh.header("ANKAUFBELEG", "über ein gebrauchtes Kraftrad (Roller), Ankauf von einer Privatperson", logo);
-  sh.fields([["Beleg-Nr.:"], ["Datum:"]]);
+  sh.field("Datum:");
   sh.bar("1. Vertragsparteien");
   sellerBlock(sh, s, "Ankäufer (gewerblich):");
   sh.label("Verkäufer (privat):");
@@ -340,7 +340,7 @@ function renderAnkauf(sh: Sheet, s: Settings, logo?: ArrayBuffer) {
   ]) sh.text(`– ${t}`);
 
   sh.bar("5. Haftung");
-  sh.text("Das Fahrzeug wird wie besichtigt und ggf. probegefahren gekauft. Die Sachmängelhaftung des privaten Verkäufers ist ausgeschlossen. Das gilt nicht für arglistig verschwiegene Mängel, Garantien, die Zusicherungen unter Punkt 4, Vorsatz und grobe Fahrlässigkeit sowie Schäden aus der Verletzung von Leben, Körper oder Gesundheit.");
+  sh.text("Das Fahrzeug wird wie besichtigt und ggf. probegefahren gekauft. Die Sachmängelhaftung des privaten Verkäufers ist ausgeschlossen.");
 
   sh.bar("6. Übergabe und mitgelieferte Papiere");
   sh.fields([["Übergabe am:"], ["Ort:"]]);

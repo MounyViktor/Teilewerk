@@ -1,0 +1,109 @@
+/* Teilewerk im Budgetwerk-Look: dunkel, schlicht, Mint als Akzent.
+   Alles hängt an .tw, damit es in Budgetwerk (eingebaut) und eigenständig gleich aussieht,
+   ohne mit Budgetwerks gleichnamigen Klassen zu kollidieren. */
+.tw {
+  --tw-bg: #121212;
+  --tw-surface: #1C1C1C;
+  --tw-field: #2A2A2A;
+  --tw-line: #2A2A2A;
+  --tw-text: #FFFFFF;
+  --tw-muted: #A7A7A7;
+  --tw-accent: #3EF0B1;
+  --tw-violet: #8C6CFF;
+  --tw-neg: #FF6B81;
+  color: var(--tw-text);
+}
+
+/* Text direkt auf dem Hintergrund */
+.tw .onred, .tw > .hint, .tw > .muted { color: var(--tw-muted); text-shadow: none; }
+.tw h1::before { content: none; }
+.tw h1, .tw h2 { text-shadow: none; text-transform: none; }
+
+/* Abschnitte im Formular */
+.tw fieldset { background: var(--tw-surface); border: 1px solid #262626; border-radius: 22px; padding: 12px 16px 16px; margin: 0 0 14px; min-width: 0; }
+.tw fieldset fieldset { background: var(--tw-field); border-color: transparent; }
+.tw legend { float: left; margin-bottom: 10px; padding: 3px 11px; border-radius: 999px; background: var(--tw-field); color: var(--tw-text);
+  font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.tw legend + * { clear: both; }
+
+.tw .grid { display: grid; gap: 0 12px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.tw .block { display: block; }
+.tw .spread.small { padding: 3px 0; border-top: 1px solid var(--tw-line); margin-top: 3px; }
+.tw .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.tw .filters select { width: auto; flex: 1 1 0; min-width: 0; }
+.tw .filters input { flex: 1 1 100%; min-width: 0; }
+
+/* Eingaben (zusätzliche Typen, die Budgetwerk sonst nicht nutzt) */
+.tw input[type=text], .tw input[type=email], .tw input[type=search], .tw input[type=date], .tw input[type=datetime-local],
+.tw input[type=number], .tw input[type=tel], .tw select, .tw textarea {
+  width: 100%; min-height: 46px; padding: 10px 13px; border: 1px solid #333; border-radius: 14px;
+  background-color: var(--tw-field); color: var(--tw-text); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;
+}
+.tw input:focus, .tw select:focus, .tw textarea:focus { outline: none; border-color: var(--tw-violet); box-shadow: 0 0 0 4px rgba(140, 108, 255, .22); }
+.tw input::placeholder, .tw textarea::placeholder { color: #7A7A7A; }
+.tw textarea { min-height: 80px; }
+.tw input[type=file] { font: inherit; font-size: 14px; max-width: 100%; color: var(--tw-muted); }
+.tw select { padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, #FFF 50%), linear-gradient(135deg, #FFF 50%, transparent 50%);
+  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.tw label { color: var(--tw-text); }
+.tw .hint { color: var(--tw-muted); }
+
+/* Ankreuzfelder: Teilewerk nutzt .check als Beschriftung mit Kästchen */
+.tw label.check, .tw .check:not(button) {
+  display: flex; gap: 10px; align-items: flex-start; width: auto; height: auto; min-height: 0; padding: 6px 0; margin: 0;
+  border: 0; border-radius: 0; background: none; font-weight: 400; font-size: 15px; color: var(--tw-text); place-items: initial; animation: none;
+}
+.tw .check input { margin-top: 2px; width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--tw-accent); }
+
+/* Tabellen */
+.tw table { width: 100%; border-collapse: collapse; }
+.tw th, .tw td { text-align: left; padding: 8px 4px; border-bottom: 1px solid var(--tw-line); vertical-align: top; }
+.tw th { font-size: 13px; color: var(--tw-muted); font-weight: 600; }
+.tw td.num, .tw th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Kennzeichen */
+.tw .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--tw-field); border: 1px solid #333; color: var(--tw-text); white-space: nowrap; }
+.tw .badge.lager { background: var(--tw-accent); color: #121212; border-color: transparent; }
+.tw .badge.reserviert { background: var(--tw-violet); color: #FFF; border-color: transparent; }
+
+/* Fotos */
+.tw .thumbs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.tw .thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; display: block; }
+.tw .thumbs button { margin-top: 4px; }
+.tw .photobar { margin-top: 4px; gap: 4px; flex-wrap: nowrap; }
+.tw .photobar button { margin: 0; padding: 5px 6px; min-height: 34px; }
+.tw .photobar button.secondary { flex: 1 1 auto; }
+
+/* Lager-Kacheln */
+.tw .partgrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.tw .partcard { margin: 0; padding: 10px; }
+.tw .partcard img, .tw .partcard .noimg { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 14px; background: var(--tw-field); display: block; margin-bottom: 8px; }
+.tw .partcard .noimg { display: grid; place-items: center; color: var(--tw-muted); font-size: 13px; }
+.tw .partcard strong { display: block; overflow-wrap: anywhere; }
+.tw .partcard .badge { margin-top: 6px; }
+.tw a.card.plain { transition: transform .2s cubic-bezier(.34, 1.56, .64, 1); }
+.tw a.card.plain:active { transform: scale(.97); }
+
+/* Listen */
+.tw .list > a:not(.listrow) { display: block; padding: 10px 0; border-bottom: 1px solid var(--tw-line); text-decoration: none; color: inherit; }
+.tw .list:empty { display: none; }
+.tw .invrow > span { min-width: 0; overflow-wrap: anywhere; }
+.tw .invrow > button { flex: 0 0 auto; }
+.tw .salepart { display: grid; grid-template-columns: 1fr 86px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--tw-line); }
+.tw .salepart:last-child { border-bottom: 0; }
+.tw summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.tw pre.box { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tw-field); border-radius: 12px; padding: 12px; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; margin: 6px 0 0; color: var(--tw-text); }
+
+/* Kopfbereich mit Logo */
+.tw .hero { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tw .sticker { width: 68px; height: 68px; flex: 0 0 auto; transform: none; filter: none; border-radius: 50%; background: #FFF; animation: none; box-shadow: none; }
+
+/* Hinweise */
+.tw .notice { background: var(--tw-surface); color: var(--tw-text); border: 1px solid #262626; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.tw .notice a { color: inherit; font-weight: 700; }
+.tw .notice.warn { border-left: 5px solid #FF6B8B; }
+.tw .notice.ok { border-left: 5px solid var(--tw-accent); }
+.tw .notice.err { background: #2A2A2A; }
+.tw a { color: #B9A6FF; }
+.tw a.plain, .tw .listrow { color: inherit; }
+.tw .stats .card { overflow-wrap: anywhere; hyphens: auto; min-width: 0; }

@@ -71,12 +71,28 @@ function InstallHint() {
   );
 }
 
+/**
+ * Nur die Seiten, ohne eigene Navigation – so baut Budgetwerk Teilewerk ein.
+ * `route` ist die interne Adresse (ohne Präfix), siehe setRouteBase in ui.tsx.
+ */
+export function TeilewerkContent({ route }: { route: string }) {
+  return (
+    <AppProvider route={route}>
+      <div className="tw">
+        <Page route={route} />
+      </div>
+    </AppProvider>
+  );
+}
+
+export { setRouteBase } from "./ui";
+
 export function App() {
   const route = useRoute();
   useEffect(() => { void requestPersistence(); }, []);
   return (
     <AppProvider route={route}>
-      <main>
+      <main className="tw">
         <InstallHint />
         <Page route={route} />
       </main>

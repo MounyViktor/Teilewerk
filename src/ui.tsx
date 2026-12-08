@@ -4,8 +4,23 @@ import type { NewPhoto } from "./lib/business";
 
 // --- Navigation über den Teil der Adresse hinter "#": funktioniert offline und in jedem Unterordner ---
 
+/**
+ * Präfix für alle Adressen. Eigenständig leer; eingebaut in Budgetwerk z. B. "/werkstatt",
+ * dann wird aus "#/teile" → "#/werkstatt/teile".
+ */
+let ROUTE_BASE = "";
+export function setRouteBase(base: string) { ROUTE_BASE = base.replace(/\/$/, ""); }
+/** Interne Adresse → Adresse in der Adresszeile */
+export const toHash = (path: string) => (ROUTE_BASE ? ROUTE_BASE + (path === "/" ? "" : path) : path);
+/** Adresszeile → interne Adresse */
+export function currentRoute(): string {
+  const r = window.location.hash.slice(1) || "/";
+  if (!ROUTE_BASE) return r;
+  return r.startsWith(ROUTE_BASE) ? (r.slice(ROUTE_BASE.length) || "/") : r;
+}
+
 export function useRoute() {
-  const read = () => window.location.hash.slice(1) || "/";
+  const read = currentRoute;
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => { setRoute(read()); window.scrollTo(0, 0); };
@@ -28,10 +43,10 @@ export function AppProvider({ route, children }: { route: string; children: Reac
   const flash = state.route === route ? state.flash : {};
   const go = useCallback((path: string, f: Flash = {}) => {
     setState({ route: path, flash: f });
-    window.location.hash = path;
+    window.location.hash = toHash(path);
   }, []);
   const show = useCallback((f: Flash) => {
-    setState({ route: window.location.hash.slice(1) || "/", flash: f });
+    setState({ route: currentRoute(), flash: f });
     window.scrollTo(0, 0);
   }, []);
   return <FlashContext.Provider value={{ flash, go, show }}>{children}</FlashContext.Provider>;
@@ -82,7 +97,7 @@ export function useAction() {
 // --- Bausteine ---
 
 export function Link({ to, className, children }: { to: string; className?: string; children: ReactNode }) {
-  return <a href={`#${to}`} className={className}>{children}</a>;
+  return <a href={`#${toHash(to)}`} className={className}>{children}</a>;
 }
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
