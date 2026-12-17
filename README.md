@@ -63,6 +63,11 @@ Unter **Mehr → Verträge** legst du Verträge mit Art, Vertragspartner, Datum 
 
 Das Feld **Ausgaben (€ pro Monat)** am Vertrag fließt in die monatlichen Kosten auf der Übersicht: alle laufenden Verträge plus die Ausgaben des aktuellen Monats. Eine als Ausgabe eingetragene Rate desselben Vertrags zählt dabei nicht doppelt. In die Jahres-Ausgaben und den Export kommt nur, was als Ausgabe eingetragen ist.
 
+## Info
+
+Der Reiter **Info** zeigt alle wichtigen Angaben zum Kopieren: Anschrift, Telefon, E-Mail, Steuernummer, Finanzamt, USt-IdNr., W-IdNr., Steuer-ID, Gewerbeanmeldung, IBAN, BIC, PayPal und eigene Einträge (z. B. Kundennummern). IBAN und Nummern werden ohne Leerzeichen kopiert.
+Ausgefüllt wird das unter **Bearbeiten** (Einstellungen → „Für den Info-Bereich“). Diese Zusatzangaben erscheinen nicht auf Rechnungen.
+
 ## GoBD-Archiv (Mehr → Archiv und Prüfung)
 
 - **Prüfsummen:** Jeder Beleg und jede Rechnung bekommt beim Speichern eine SHA-256-Prüfsumme. Der Inhalt eines gespeicherten Belegs lässt sich nicht ersetzen.

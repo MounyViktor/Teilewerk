@@ -80,7 +80,24 @@ export interface Settings {
   invoice_prefix: string;
   /** Laufende Nummer der ersten Rechnung in dieser App. Kann nur geändert werden, solange es keine Rechnung gibt. */
   first_number: string;
+  // --- Nur für den Info-Bereich (zum Kopieren), erscheinen nicht auf Rechnungen ---
+  website?: string;
+  tax_office?: string;
+  /** Umsatzsteuer-Status, z. B. „Kleinunternehmer (§ 19 UStG)“. */
+  vat_status?: string;
+  vat_id?: string;
+  econ_id?: string;
+  /** Persönliche Steuer-Identifikationsnummer (11 Ziffern). */
+  tax_id?: string;
+  /** Gewerbe angemeldet seit (YYYY-MM-DD). */
+  business_start?: string;
+  trade_office?: string;
+  trade_ref?: string;
+  /** Eigene Einträge, z. B. Kundennummern oder Zugangsadressen. */
+  info_extra?: InfoEntry[];
 }
+
+export interface InfoEntry { label: string; value: string }
 
 export const EMPTY_SETTINGS: Settings = {
   business_name: "", owner_name: "", street: "", zip: "", city: "", email: "", phone: "",

@@ -108,7 +108,7 @@ export function More() {
   );
 }
 
-const FIELDS: { key: keyof Settings; label: string; hint?: string; type?: string; mode?: "tel" | "numeric" | "email" }[] = [
+const FIELDS: { key: keyof Settings; label: string; hint?: string; type?: string; mode?: "tel" | "numeric" | "email" | "url" }[] = [
   { key: "owner_name", label: "Name Inhaber *" },
   { key: "business_name", label: "Firmen-/Geschäftsbezeichnung", hint: "optional, z. B. „Teilewerk – Rollerteile“" },
   { key: "street", label: "Straße, Nr. *" },
@@ -126,7 +126,21 @@ const FIELDS: { key: keyof Settings; label: string; hint?: string; type?: string
   { key: "first_number", label: "Nächste laufende Rechnungsnummer", hint: "nur änderbar, solange die App keine Rechnung enthält", mode: "numeric" },
 ];
 
-export function SettingsPage() {
+/** Nur für den Info-Bereich zum Kopieren. Erscheinen nicht auf Rechnungen. */
+const INFO_FIELDS: typeof FIELDS = [
+  { key: "website", label: "Website", mode: "url" },
+  { key: "tax_office", label: "Finanzamt", hint: "z. B. „Bielefeld-Innenstadt“" },
+  { key: "vat_status", label: "Umsatzsteuer", hint: "z. B. „Kleinunternehmer (§ 19 UStG)“" },
+  { key: "vat_id", label: "USt-IdNr.", hint: "DE + 9 Ziffern, falls beantragt" },
+  { key: "econ_id", label: "Wirtschafts-Identifikationsnummer (W-IdNr.)", hint: "DE + 9 Ziffern, falls zugeteilt" },
+  { key: "tax_id", label: "Steuer-ID (persönlich)", hint: "11 Ziffern", mode: "numeric" },
+  { key: "business_start", label: "Gewerbe angemeldet seit", type: "date" },
+  { key: "trade_office", label: "Gewerbeamt" },
+  { key: "trade_ref", label: "Aktenzeichen Gewerbeanmeldung" },
+];
+
+export function SettingsPage({ from }: { from?: string | null } = {}) {
+  const back = from === "info" ? "/info" : "/mehr";
   const { go } = useApp();
   const { busy, run } = useAction();
   const { data: loaded } = useData(async () => {
@@ -139,15 +153,15 @@ export function SettingsPage() {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const next = { ...data };
-    for (const f of FIELDS) (next as Record<string, string>)[f.key] = String(fd.get(f.key) ?? "").trim();
+    for (const f of [...FIELDS, ...INFO_FIELDS]) (next as unknown as Record<string, string>)[f.key] = String(fd.get(f.key) ?? "").trim();
     void run(async () => {
       await saveSettings(next);
-      go("/mehr", { ok: "Einstellungen gespeichert. Gilt für alle künftigen Rechnungen; bestehende bleiben unverändert." });
+      go(back, { ok: "Einstellungen gespeichert. Gilt für alle künftigen Rechnungen; bestehende bleiben unverändert." });
     });
   };
   return (
     <>
-      <p className="back"><Link to="/mehr">‹ Mehr</Link></p>
+      <p className="back"><Link to={back}>{back === "/info" ? "‹ Info" : "‹ Mehr"}</Link></p>
       <h1>Einstellungen</h1>
       <Notice />
       <form className="card" onSubmit={submit}>
@@ -155,8 +169,16 @@ export function SettingsPage() {
         {FIELDS.map((f) => (
           <div className="field" key={f.key}>
             <label htmlFor={f.key}>{f.label}{f.hint && <> <span className="hint">– {f.hint}</span></>}</label>
-            <input id={f.key} name={f.key} type="text" inputMode={f.mode} defaultValue={data[f.key]}
+            <input id={f.key} name={f.key} type="text" inputMode={f.mode} defaultValue={data[f.key] as string}
               readOnly={f.key === "first_number" && loaded.locked} />
+          </div>
+        ))}
+        <h2 id="info">Für den Info-Bereich</h2>
+        <p className="hint">Nur zum Nachschlagen und Kopieren unter „Info“. Diese Angaben erscheinen nicht auf Rechnungen.</p>
+        {INFO_FIELDS.map((f) => (
+          <div className="field" key={f.key}>
+            <label htmlFor={f.key}>{f.label}{f.hint && <> <span className="hint">– {f.hint}</span></>}</label>
+            <input id={f.key} name={f.key} type={f.type ?? "text"} inputMode={f.mode} defaultValue={(data[f.key] as string | undefined) ?? ""} />
           </div>
         ))}
         <button type="submit" className="wide" disabled={busy}>Speichern</button>

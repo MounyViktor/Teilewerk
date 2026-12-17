@@ -27,6 +27,14 @@ export async function loadSettings(): Promise<Settings> {
   return s;
 }
 
+/** Info-Angaben (Steuer-ID, Finanzamt, eigene Einträge …) gehören nicht in die Rechnung. */
+const INFO_ONLY = ["website", "tax_office", "vat_status", "vat_id", "econ_id", "tax_id", "business_start", "trade_office", "trade_ref", "info_extra"] as const;
+function invoiceSeller(s: Settings): Settings {
+  const out = { ...s };
+  for (const k of INFO_ONLY) delete out[k];
+  return out;
+}
+
 export function missingSettings(s: Settings): string[] {
   const miss: string[] = [];
   if (!s.owner_name.trim()) miss.push("Name Inhaber");
@@ -46,7 +54,8 @@ export async function saveSettings(s: Settings) {
       throw new UserError("Die nächste Rechnungsnummer ist gesperrt, weil es schon Rechnungen gibt.");
     }
     await t.put("settings", s, 1);
-    const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => (old?.[k] ?? "") !== (s[k] ?? ""));
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+    const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => !same(old?.[k], s[k]));
     await t.audit("einstellungen_geaendert", "settings", 1, { changed, old: old ? Object.fromEntries(changed.map((k) => [k, old[k] ?? ""])) : null });
   });
 }
@@ -385,7 +394,7 @@ export async function createInvoice(saleId: number): Promise<number> {
     number,
     issuedAt: date(new Date()),
     deliveryDate: date(sale.sale_date),
-    seller: settings,
+    seller: invoiceSeller(settings),
     buyer: { name: sale.buyer_name, street: sale.buyer_street, zip: sale.buyer_zip, city: sale.buyer_city },
     items: lines,
     shippingCents: sale.shipping_cents,
@@ -430,7 +439,7 @@ export async function cancelInvoice(invoiceId: number, reason: string, partsBack
     issuedAt: date(new Date()),
     cancelsNumber: o.number,
     cancelsDate: o.issuedAt,
-    seller: settings,
+    seller: invoiceSeller(settings),
     items: o.items.map((i) => ({ ...i, unitCents: -i.unitCents, totalCents: -i.totalCents })),
     shippingCents: -o.shippingCents,
     totalCents: -o.totalCents,
@@ -567,7 +576,7 @@ export async function importInvoices(items: ImportInvoice[]): Promise<ImportResu
       }
       const issuedAt = date(p.issued_on);
       const snapshot: InvoiceSnapshot = {
-        kind: "rechnung", number: p.number, issuedAt, deliveryDate: issuedAt, seller: settings,
+        kind: "rechnung", number: p.number, issuedAt, deliveryDate: issuedAt, seller: invoiceSeller(settings),
         buyer: { name: p.buyer, street: "", zip: "", city: "" }, items: [], shippingCents: 0, totalCents: p.total_cents,
         deliveryText: "", warrantyText: "", withWithdrawalInfo: false, saleId: 0,
       };

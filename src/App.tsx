@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ensureArchive } from "./lib/archive";
 import { isInstalled, isIos, requestPersistence } from "./lib/device";
 import { ArchivePage } from "./pages/Archive";
+import { InfoPage } from "./pages/Info";
 import { AppProvider, useRoute } from "./ui";
 import { ContractDetail, ContractsList, NewContract } from "./pages/Contracts";
 import { ExpenseDetail, ExpensesList, NewExpense } from "./pages/Expenses";
@@ -17,7 +18,8 @@ const TABS = [
   { to: "/teile", label: "Lager", icon: "▦", match: (r: string) => r.startsWith("/teile") },
   { to: "/verkaeufe", label: "Verkäufe", icon: "⇄", match: (r: string) => r.startsWith("/verkaeufe") },
   { to: "/rechnungen", label: "Rechnungen", icon: "≣", match: (r: string) => r.startsWith("/rechnungen") },
-  { to: "/mehr", label: "Mehr", icon: "⋯", match: (r: string) => ["/mehr", "/einstellungen", "/vorlagen", "/vertraege", "/ausgaben", "/archiv"].some((p) => r.startsWith(p)) },
+  { to: "/info", label: "Info", icon: "ⓘ", match: (r: string) => r.startsWith("/info") || r.includes("von=info") },
+  { to: "/mehr", label: "Mehr", icon: "⋯", match: (r: string) => !r.includes("von=info") && ["/mehr", "/einstellungen", "/vorlagen", "/vertraege", "/ausgaben", "/archiv"].some((p) => r.startsWith(p)) },
 ];
 
 function Page({ route }: { route: string }) {
@@ -54,7 +56,8 @@ function Page({ route }: { route: string }) {
     if (seg[1] === "neu") return <NewContract />;
     if (Number.isInteger(id)) return <ContractDetail key={id} id={id} />;
   }
-  if (seg[0] === "einstellungen") return <SettingsPage />;
+  if (seg[0] === "einstellungen") return <SettingsPage from={params.get("von")} />;
+  if (seg[0] === "info") return <InfoPage />;
   if (seg[0] === "vorlagen") return <FormsPage />;
   if (seg[0] === "archiv") return <ArchivePage />;
   if (seg[0] === "mehr") return <More />;

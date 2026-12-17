@@ -855,3 +855,20 @@ describe("CSV und PDF-Ausgabe", () => {
     expect(broken.length).toBeGreaterThan(1000);
   });
 });
+
+describe("Info-Bereich", () => {
+  it("speichert Info-Angaben und eigene Einträge, ohne sie auf Rechnungen zu übernehmen", async () => {
+    const s = await loadSettings();
+    await saveSettings({ ...s, tax_id: "12345678901", vat_status: "Kleinunternehmer (§ 19 UStG)", info_extra: [{ label: "Kundennr. roller.com", value: "4711" }] });
+    const saved = await loadSettings();
+    expect(saved.tax_id).toBe("12345678901");
+    expect(saved.info_extra).toEqual([{ label: "Kundennr. roller.com", value: "4711" }]);
+    const { invoiceId } = await invoicedSale();
+    const seller = (await get<Invoice>("invoices", invoiceId))!.snapshot.seller;
+    expect(seller.tax_id).toBeUndefined();
+    expect(seller.info_extra).toBeUndefined();
+    expect(seller.owner_name).toBe("Max Test");
+    const log = (await all<AuditEntry>("audit")).filter((a) => a.action === "einstellungen_geaendert").pop()!;
+    expect(log.details.changed).toEqual(expect.arrayContaining(["tax_id", "info_extra"]));
+  });
+});
