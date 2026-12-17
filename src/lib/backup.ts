@@ -1,6 +1,6 @@
 // Komplett-Sicherung als ZIP: lesbar auch ohne App (Rechnungs-PDFs, Fotos, CSV) und wieder einspielbar (data.json).
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
-import { all, get, tx } from "./db";
+import { all, get, replaceAllData, tx, type Tx } from "./db";
 import { invoicesCsv, sha256Hex, UserError, type ImportInvoice } from "./business";
 import { todayBerlin } from "./format";
 import { expensesCsv } from "./records";
@@ -137,14 +137,19 @@ export async function isDatabaseEmpty(): Promise<boolean> {
 
 const toBuffer = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 
-/**
- * Einspielen nur in eine leere App: So kann eine Sicherung nie bestehende Rechnungen überschreiben.
- * Jedes PDF wird vorher gegen seine gespeicherte Prüfsumme geprüft. Bei einem Fehler wird nichts eingespielt.
- */
-export async function restoreBackup(zipData: ArrayBuffer): Promise<{ parts: number; invoices: number }> {
-  if (!(await isDatabaseEmpty())) {
-    throw new UserError("Einspielen geht nur in eine leere App, damit keine bestehenden Rechnungen überschrieben werden.");
-  }
+interface ParsedBackup {
+  d: {
+    created_at: string; settings: Settings | null; parts: Part[]; sales: Sale[]; expenses?: Expense[]; contracts?: Contract[];
+    invoice_counter: { year: number; last_no: number }[]; audit: AuditEntry[];
+  };
+  attachments: Attachment[];
+  invoices: Invoice[];
+  photos: Photo[];
+  photoData: { id: number; data: ArrayBuffer }[];
+}
+
+/** Liest und prüft eine Sicherung vollständig, bevor irgendetwas gespeichert wird. */
+async function parseBackup(zipData: ArrayBuffer): Promise<ParsedBackup> {
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(new Uint8Array(zipData));
@@ -178,24 +183,73 @@ export async function restoreBackup(zipData: ArrayBuffer): Promise<{ parts: numb
     photos.push({ ...m, thumb: toBuffer(thumb) });
     photoData.push({ id: m.id, data: toBuffer(full) });
   }
+  return { d, attachments, invoices, photos, photoData };
+}
 
+async function writeParsed(t: Tx, p: ParsedBackup) {
+  const { d } = p;
+  if (d.settings) await t.put("settings", d.settings, 1);
+  for (const a of p.attachments) await t.add("attachments", a);
+  for (const e of d.expenses ?? []) await t.add("expenses", e);
+  for (const c of d.contracts ?? []) await t.add("contracts", c);
+  for (const x of d.parts) await t.add("parts", x);
+  for (const x of p.photos) await t.add("photos", x);
+  for (const x of p.photoData) await t.add("photo_data", x);
+  for (const s of d.sales) await t.add("sales", s);
+  for (const i of p.invoices) await t.add("invoices", i);
+  for (const c of d.invoice_counter) await t.put("invoice_counter", c);
+  for (const a of d.audit) await t.add("audit", a);
+}
+
+/**
+ * Einspielen nur in eine leere App: So kann eine Sicherung nie bestehende Rechnungen überschreiben.
+ * Jedes PDF wird vorher gegen seine gespeicherte Prüfsumme geprüft. Bei einem Fehler wird nichts eingespielt.
+ */
+export async function restoreBackup(zipData: ArrayBuffer): Promise<{ parts: number; invoices: number }> {
+  if (!(await isDatabaseEmpty())) {
+    throw new UserError("Einspielen geht nur in eine leere App, damit keine bestehenden Rechnungen überschrieben werden.");
+  }
+  const p = await parseBackup(zipData);
+  const { d } = p;
   await tx(["settings", "parts", "photos", "photo_data", "sales", "invoices", "invoice_counter", "audit", "meta", "attachments", "expenses", "contracts"], "readwrite", async (t) => {
-    if (d.settings) await t.put("settings", d.settings, 1);
-    for (const a of attachments) await t.add("attachments", a);
-    for (const e of d.expenses ?? []) await t.add("expenses", e);
-    for (const c of d.contracts ?? []) await t.add("contracts", c);
-    for (const p of d.parts) await t.add("parts", p);
-    for (const p of photos) await t.add("photos", p);
-    for (const p of photoData) await t.add("photo_data", p);
-    for (const s of d.sales) await t.add("sales", s);
-    for (const i of invoices) await t.add("invoices", i);
-    for (const c of d.invoice_counter) await t.put("invoice_counter", c);
-    for (const a of d.audit) await t.add("audit", a);
-    const lastId = (d.audit as AuditEntry[]).reduce((m, a) => Math.max(m, a.id), 0);
+    await writeParsed(t, p);
+    const lastId = d.audit.reduce((m, a) => Math.max(m, a.id), 0);
     const auditId = (await t.add("audit", {
       at: new Date().toISOString(), action: "sicherung_eingespielt", entity: "backup", entity_id: null, details: { created_at: d.created_at },
     })) as number;
     await t.put("meta", { at: d.created_at, auditId: Math.max(lastId, auditId) }, "last_backup");
   });
-  return { parts: d.parts.length, invoices: invoices.length };
+  return { parts: d.parts.length, invoices: p.invoices.length };
+}
+
+/** Kennzeichen für den Abgleich: ändert sich mit jedem Eintrag im Änderungsprotokoll. */
+export async function syncSignature(): Promise<string> {
+  const audit = await all<AuditEntry>("audit");
+  return `${audit.length}:${audit.reduce((m, a) => Math.max(m, a.id), 0)}`;
+}
+
+/**
+ * Abgleich zwischen Geräten: ersetzt alle Daten durch den Stand des anderen Geräts –
+ * aber nur, wenn dieser jede Rechnung (gleiche Prüfsumme) und jeden Protokolleintrag von hier schon enthält.
+ * So geht nie eine Rechnung verloren. Ist hier etwas Neueres, wird nichts verändert.
+ */
+export async function replaceWithBackup(zipData: ArrayBuffer): Promise<{ parts: number; invoices: number }> {
+  const p = await parseBackup(zipData);
+  const [localInvoices, localAudit] = await Promise.all([all<Invoice>("invoices"), all<AuditEntry>("audit")]);
+  const remoteInv = new Map(p.invoices.map((i) => [i.number, i.pdf_sha256]));
+  const missingInv = localInvoices.filter((i) => remoteInv.get(i.number) !== i.pdf_sha256);
+  const remoteAudit = new Map(p.d.audit.map((a) => [a.id, `${a.at}|${a.action}`]));
+  // Ein früheres Einspielen auf diesem Gerät ist keine eigene Änderung.
+  const missingAudit = localAudit.filter((a) => a.action !== "sicherung_eingespielt" && remoteAudit.get(a.id) !== `${a.at}|${a.action}`);
+  if (missingInv.length || missingAudit.length) {
+    throw new UserError(missingInv.length
+      ? `Auf diesem Gerät gibt es ${missingInv.length === 1 ? "eine Rechnung" : `${missingInv.length} Rechnungen`}, die im anderen Stand fehlt (${missingInv.map((i) => i.number).join(", ")}). Teilewerk wurde nicht überschrieben.`
+      : `Auf diesem Gerät gibt es in Teilewerk ${missingAudit.length} Änderungen, die im anderen Stand fehlen. Teilewerk wurde nicht überschrieben.`);
+  }
+  const lastId = p.d.audit.reduce((m, a) => Math.max(m, a.id), 0);
+  await replaceAllData(async (t) => {
+    await writeParsed(t, p);
+    await t.put("meta", { at: p.d.created_at, auditId: lastId }, "last_backup");
+  });
+  return { parts: p.d.parts.length, invoices: p.invoices.length };
 }

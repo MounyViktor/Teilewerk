@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { FORMS, renderForm } from "../src/lib/forms";
 import { beforeEach, describe, expect, it } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { backupStatus, buildBackup, buildInvoiceExport, markBackupDone, parseInvoiceImport, restoreBackup } from "../src/lib/backup";
+import { backupStatus, buildBackup, buildInvoiceExport, markBackupDone, parseInvoiceImport, replaceWithBackup, restoreBackup, syncSignature } from "../src/lib/backup";
 import {
   addAttachment, cancelInvoice, createInvoice, createPart, createSale, deleteAttachment, deletePart, deleteSale, importInvoices, invoicesCsv, itemDescription, loadSettings, saveSettings, sha256Hex, sortStock,
   type ImportInvoice, type PartInput, type SaleInput,
@@ -211,6 +211,30 @@ describe("Sicherung", () => {
     await invoicedSale();
     const built = await buildBackup();
     await expect(restoreBackup(await built.file.arrayBuffer())).rejects.toThrow(/leere App/);
+    expect(await all("invoices")).toHaveLength(1);
+  });
+
+  it("Abgleich: übernimmt den neueren Stand eines anderen Geräts", async () => {
+    await invoicedSale();
+    const older = await buildBackup();
+    await createPart(part({ title: "Neu am PC" }), []);
+    const newer = await buildBackup();
+    const sig = await syncSignature();
+    await resetForTests();
+    await replaceWithBackup(await older.file.arrayBuffer());
+    // Stand wie auf dem Handy: älter, aber nicht leer
+    const res = await replaceWithBackup(await newer.file.arrayBuffer());
+    expect(res.invoices).toBe(1);
+    expect((await all<Part>("parts")).map((p) => p.title)).toContain("Neu am PC");
+    expect(await syncSignature()).not.toBe("");
+    expect(sig).toBe(await syncSignature());
+    expect((await backupStatus()).changes).toBe(0);
+  });
+
+  it("Abgleich: überschreibt nie eine Rechnung, die im anderen Stand fehlt", async () => {
+    const older = await buildBackup();
+    await invoicedSale();
+    await expect(replaceWithBackup(await older.file.arrayBuffer())).rejects.toThrow(/Rechnung/);
     expect(await all("invoices")).toHaveLength(1);
   });
 

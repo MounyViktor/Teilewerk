@@ -106,6 +106,20 @@ export async function tx<T>(stores: StoreName[], mode: IDBTransactionMode, fn: (
   return result;
 }
 
+const ALL_STORES: StoreName[] = ["settings", "parts", "photos", "photo_data", "sales", "invoices", "invoice_counter", "audit", "meta", "attachments", "expenses", "contracts"];
+
+/**
+ * Nur für den Abgleich zwischen Geräten: leert alle Speicher und schreibt den Stand des anderen Geräts,
+ * alles in einer Transaktion. Schlägt etwas fehl, bleibt der alte Stand unverändert.
+ * Wer das aufruft, muss vorher geprüft haben, dass der neue Stand jede Rechnung und jeden Protokolleintrag enthält.
+ */
+export async function replaceAllData(fn: (t: Tx) => Promise<void>): Promise<void> {
+  await tx(ALL_STORES, "readwrite", async (t) => {
+    for (const s of ALL_STORES) await req((t as unknown as { t: IDBTransaction }).t.objectStore(s).clear());
+    await fn(t);
+  });
+}
+
 export const all = <T>(store: StoreName) => tx([store], "readonly", (t) => t.all<T>(store));
 export const get = <T>(store: StoreName, key: IDBValidKey) => tx([store], "readonly", (t) => t.get<T>(store, key));
 export const byIndex = <T>(store: StoreName, index: string, key: IDBValidKey) =>
