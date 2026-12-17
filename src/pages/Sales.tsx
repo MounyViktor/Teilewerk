@@ -206,6 +206,8 @@ export function SaleDetail({ id }: { id: number }) {
   const [reason, setReason] = useState("");
   const [backToStock, setBackToStock] = useState(true);
   const [justIssued, setJustIssued] = useState<number | null>(null);
+  const [stornoOpen, setStornoOpen] = useState(false);
+  const [stornoError, setStornoError] = useState<string | null>(null);
   const { data, reload } = useData(async () => {
     const [sale, invoices] = await Promise.all([get<Sale>("sales", id), byIndex<Invoice>("invoices", "sale_id", id)]);
     return { sale, invoices: invoices.sort((a, b) => a.id - b.id) };
@@ -319,24 +321,40 @@ export function SaleDetail({ id }: { id: number }) {
             <button type="button" className="secondary small" onClick={() => void savePdf(inv)}>PDF</button>
           </div>
         ))}
-        {active && (
-          <details style={{ marginTop: 12 }}>
-            <summary>Rechnung {active.number} stornieren (z. B. bei Widerruf oder Fehler)</summary>
-            <div style={{ marginTop: 8 }}>
-              <div className="field"><label htmlFor="reason">Grund</label>
-                <input id="reason" type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="z. B. Widerruf vom 12.11.2026, Ware zurück" /></div>
-              <label className="check"><input type="checkbox" checked={backToStock} onChange={(e) => setBackToStock(e.target.checked)} /> Teile wieder ins Lager buchen</label>
-              <button type="button" className="danger wide" disabled={busy} onClick={() => {
-                if (!window.confirm("Stornorechnung erzeugen? Das kann nicht rückgängig gemacht werden.")) return;
+        {active && !stornoOpen && (
+          <button type="button" className="danger wide" style={{ marginTop: 12 }} onClick={() => { setStornoOpen(true); setStornoError(null); }}>
+            Verkauf stornieren
+          </button>
+        )}
+        {active && stornoOpen && (
+          <div style={{ marginTop: 12 }}>
+            <strong>Rechnung {active.number} stornieren</strong>
+            <p className="hint">Zum Beispiel bei Widerruf, Rückgabe oder einem Fehler. Es entsteht eine Stornorechnung mit eigener Nummer; die Originalrechnung bleibt unverändert archiviert.</p>
+            <div className="field"><label htmlFor="reason">Grund *</label>
+              <input id="reason" type="text" value={reason} autoFocus onChange={(e) => { setReason(e.target.value); setStornoError(null); }}
+                placeholder="z. B. Widerruf vom 12.11.2026, Ware zurück" /></div>
+            <label className="check"><input type="checkbox" checked={backToStock} onChange={(e) => setBackToStock(e.target.checked)} /> Teile wieder ins Lager buchen</label>
+            {stornoError && <div className="notice warn" role="alert">{stornoError}</div>}
+            {!reason.trim() && <p className="hint">Bitte zuerst einen Grund eintragen.</p>}
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="danger" style={{ flex: 1 }} disabled={busy || !reason.trim()} onClick={() => {
+                if (!window.confirm(`Stornorechnung zu ${active.number} erzeugen? Das kann nicht rückgängig gemacht werden.`)) return;
                 void run(async () => {
-                  setJustIssued(await cancelInvoice(active.id, reason, backToStock));
-                  setReason("");
-                  reload();
+                  try {
+                    setJustIssued(await cancelInvoice(active.id, reason, backToStock));
+                    setReason("");
+                    setStornoOpen(false);
+                    reload();
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  } catch (e) {
+                    setStornoError((e as Error).message);
+                  }
                 });
               }}>Stornorechnung erzeugen</button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setStornoOpen(false)}>Abbrechen</button>
             </div>
-            <p className="hint">Die Originalrechnung bleibt unverändert archiviert. Für eine korrigierte Rechnung danach einen neuen Verkauf erfassen.</p>
-          </details>
+            <p className="hint">Für eine korrigierte Rechnung danach einen neuen Verkauf erfassen.</p>
+          </div>
         )}
       </div>
 
