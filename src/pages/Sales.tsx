@@ -34,7 +34,7 @@ export function SalesList() {
                 <span className="muted small block">{date(s.sale_date)} · {s.delivery === "versand" ? "Versand" : "Abholung"} · {euro(total)}</span>
               </span>
               <span className={`badge ${!rechnung ? "reserviert" : storniert ? "" : "lager"}`}>
-                {!rechnung ? "ohne Rechnung" : storniert ? "storniert" : rechnung.number}
+                {!rechnung ? "ohne Rechnung" : storniert ? "rückgängig gemacht" : rechnung.number}
               </span>
             </Link>
           );
@@ -207,6 +207,7 @@ export function SaleDetail({ id }: { id: number }) {
   const [backToStock, setBackToStock] = useState(true);
   const [justIssued, setJustIssued] = useState<number | null>(null);
   const [stornoOpen, setStornoOpen] = useState(false);
+  const UNDO_REASON = "Verkauf rückgängig gemacht";
   const [stornoError, setStornoError] = useState<string | null>(null);
   const { data, reload } = useData(async () => {
     const [sale, invoices] = await Promise.all([get<Sale>("sales", id), byIndex<Invoice>("invoices", "sale_id", id)]);
@@ -235,6 +236,9 @@ export function SaleDetail({ id }: { id: number }) {
     <>
       <p className="back"><Link to="/verkaeufe">‹ Verkäufe</Link></p>
       <h1>Verkauf #{sale.id}</h1>
+      {!active && invoices.some((i) => i.kind === "storno") && (
+        <div className="notice">Dieser Verkauf wurde rückgängig gemacht ({invoices.filter((i) => i.kind === "storno").map((i) => i.number).join(", ")}). Er zählt nicht zum Umsatz.</div>
+      )}
       <Notice />
 
       {fresh && (
@@ -322,23 +326,26 @@ export function SaleDetail({ id }: { id: number }) {
           </div>
         ))}
         {active && !stornoOpen && (
-          <button type="button" className="danger wide" style={{ marginTop: 12 }} onClick={() => { setStornoOpen(true); setStornoError(null); }}>
-            Verkauf stornieren
+          <button type="button" className="danger wide" style={{ marginTop: 12 }} onClick={() => { setStornoOpen(true); setStornoError(null); if (!reason.trim()) setReason(UNDO_REASON); }}>
+            Verkauf rückgängig machen
           </button>
         )}
         {active && stornoOpen && (
           <div style={{ marginTop: 12 }}>
-            <strong>Rechnung {active.number} stornieren</strong>
-            <p className="hint">Zum Beispiel bei Widerruf, Rückgabe oder einem Fehler. Es entsteht eine Stornorechnung mit eigener Nummer; die Originalrechnung bleibt unverändert archiviert.</p>
+            <strong>Verkauf rückgängig machen</strong>
+            <p className="hint">
+              Die Rechnung {active.number} hat schon eine Nummer und muss deshalb erhalten bleiben. Rückgängig gemacht wird sie mit einer
+              Stornorechnung (eigene Nummer, Minusbetrag). Danach zählt der Verkauf nicht mehr zum Umsatz, und die Teile sind wieder im Lager.
+            </p>
             <div className="field"><label htmlFor="reason">Grund *</label>
-              <input id="reason" type="text" value={reason} autoFocus onChange={(e) => { setReason(e.target.value); setStornoError(null); }}
+              <input id="reason" type="text" value={reason} onChange={(e) => { setReason(e.target.value); setStornoError(null); }}
                 placeholder="z. B. Widerruf vom 12.11.2026, Ware zurück" /></div>
             <label className="check"><input type="checkbox" checked={backToStock} onChange={(e) => setBackToStock(e.target.checked)} /> Teile wieder ins Lager buchen</label>
             {stornoError && <div className="notice warn" role="alert">{stornoError}</div>}
             {!reason.trim() && <p className="hint">Bitte zuerst einen Grund eintragen.</p>}
             <div className="row" style={{ gap: 8 }}>
               <button type="button" className="danger" style={{ flex: 1 }} disabled={busy || !reason.trim()} onClick={() => {
-                if (!window.confirm(`Stornorechnung zu ${active.number} erzeugen? Das kann nicht rückgängig gemacht werden.`)) return;
+                if (!window.confirm(`Verkauf rückgängig machen? Dafür wird eine Stornorechnung zu ${active.number} erzeugt. Das lässt sich nicht zurücknehmen.`)) return;
                 void run(async () => {
                   try {
                     setJustIssued(await cancelInvoice(active.id, reason, backToStock));
@@ -350,7 +357,7 @@ export function SaleDetail({ id }: { id: number }) {
                     setStornoError((e as Error).message);
                   }
                 });
-              }}>Stornorechnung erzeugen</button>
+              }}>Rückgängig machen</button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setStornoOpen(false)}>Abbrechen</button>
             </div>
             <p className="hint">Für eine korrigierte Rechnung danach einen neuen Verkauf erfassen.</p>
@@ -360,9 +367,9 @@ export function SaleDetail({ id }: { id: number }) {
 
       {invoices.length === 0 && (
         <button type="button" className="danger wide" disabled={busy} onClick={() => {
-          if (!window.confirm("Verkauf löschen? Reservierte Teile gehen zurück ins Lager.")) return;
-          void run(async () => { await deleteSale(sale.id); go("/verkaeufe", { ok: "Verkauf gelöscht." }); });
-        }}>Verkauf löschen</button>
+          if (!window.confirm("Verkauf rückgängig machen? Es gibt noch keine Rechnung, deshalb wird der Verkauf gelöscht. Reservierte Teile gehen zurück ins Lager.")) return;
+          void run(async () => { await deleteSale(sale.id); go("/verkaeufe", { ok: "Verkauf rückgängig gemacht. Die Teile sind wieder im Lager." }); });
+        }}>Verkauf rückgängig machen</button>
       )}
     </>
   );
