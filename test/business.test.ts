@@ -8,12 +8,13 @@ import {
   type ImportInvoice, type PartInput, type SaleInput,
 } from "../src/lib/business";
 import { adText } from "../src/lib/adtext";
+import { ensureArchive } from "../src/lib/archive";
 import { all, get, resetForTests, tx } from "../src/lib/db";
 import { renderInvoicePdf, renderWarrantyPdf } from "../src/lib/invoice-pdf";
 import { gewaehrleistungVereinbarung } from "../src/lib/legal";
 import { todayBerlin } from "../src/lib/format";
 import {
-  buildExpenseExport, createContract, createExpense, deleteContract, deleteExpense, expensesCsv, importExpenses, knownVehicles, monthlyCosts, parseExpenseImport, updateContract, updateExpense,
+  buildExpenseExport, createContract, createExpense, deleteContract, expensesCsv, importExpenses, knownVehicles, monthlyCosts, parseExpenseImport, updateContract, updateExpense, voidExpense,
   type ContractInput, type ExpenseInput,
 } from "../src/lib/records";
 import { EMPTY_SETTINGS, type Attachment, type AuditEntry, type Contract, type Expense, type ExpenseCategory, type Invoice, type Part } from "../src/lib/types";
@@ -265,6 +266,7 @@ describe("Sicherung", () => {
 
   it("Abgleich: übernimmt den neueren Stand eines anderen Geräts", async () => {
     await invoicedSale();
+    await ensureArchive(); // wie beim Start der App auf dem anderen Gerät
     const older = await buildBackup();
     await createPart(part({ title: "Neu am PC" }), []);
     const newer = await buildBackup();
@@ -495,17 +497,37 @@ describe("Ausgaben", () => {
     expect(await expensesCsv(2026)).toContain('Verträge und Versicherungen;"Versicherer";"Autoversicherung";45,00;0');
   });
 
-  it("protokolliert Änderungen und löscht Belege mit, ohne Rechnungsdaten zu berühren", async () => {
+  it("protokolliert Änderungen mit altem Stand und storniert statt zu löschen; Belege bleiben", async () => {
     const { invoiceId } = await invoicedSale();
     const id = await createExpense(input(), [beleg]);
     await updateExpense(id, input({ amount: "70" }));
     expect((await get<Expense>("expenses", id))!.total_cents).toBe(7000);
-    await deleteExpense(id);
-    expect(await all("expenses")).toHaveLength(0);
-    expect(await all("attachments")).toHaveLength(0);
+    const changed = (await all<AuditEntry>("audit")).find((a) => a.action === "ausgabe_geaendert")!;
+    expect(changed.details).toMatchObject({ changed: ["total_cents"], old: { total_cents: 6953 }, new: { total_cents: 7000 } });
+    await expect(voidExpense(id, " ")).rejects.toThrow(/Grund/);
+    await voidExpense(id, "doppelt erfasst");
+    const v = (await get<Expense>("expenses", id))!;
+    expect(v.voided_at).toBeTruthy();
+    expect(v.void_reason).toBe("doppelt erfasst");
+    await expect(updateExpense(id, input())).rejects.toThrow(/storniert/);
+    await expect(voidExpense(id, "nochmal")).rejects.toThrow(/schon storniert/);
+    expect(await all("attachments")).toHaveLength(1);
+    expect(await expensesCsv(2026)).not.toContain("roller.com");
+    expect((await buildExpenseExport(2026)).count).toBe(0);
     expect(await get<Invoice>("invoices", invoiceId)).toBeDefined();
     const actions = (await all<AuditEntry>("audit")).map((a) => a.action);
-    expect(actions).toEqual(expect.arrayContaining(["ausgabe_angelegt", "ausgabe_geaendert", "ausgabe_geloescht"]));
+    expect(actions).toEqual(expect.arrayContaining(["ausgabe_angelegt", "ausgabe_geaendert", "ausgabe_storniert"]));
+  });
+
+  it("sperrt Löschen von Ausgaben und ihren Belegen auch an der Datenbank vorbei", async () => {
+    const id = await createExpense(input(), [beleg]);
+    const [a] = await all<Attachment>("attachments");
+    await expect(deleteAttachment(a.id)).rejects.toThrow(/aufbewahrt/);
+    await expect(tx(["expenses"], "readwrite", (t) => t.delete("expenses", id))).rejects.toThrow(/stornieren/);
+    await expect(tx(["attachments"], "readwrite", (t) => t.delete("attachments", a.id))).rejects.toThrow(/nicht löschen/);
+    await expect(tx(["attachments"], "readwrite", (t) => t.put("attachments", { ...a, data: new TextEncoder().encode("%PDF-anders").buffer })))
+      .rejects.toThrow(/nicht ersetzt/);
+    expect(await all("attachments")).toHaveLength(1);
   });
 });
 
@@ -622,16 +644,18 @@ describe("Verträge", () => {
   });
   const doc = { name: "Vertrag.pdf", type: "application/pdf", data: new TextEncoder().encode("%PDF-1.4 v").buffer as ArrayBuffer };
 
-  it("speichert mit Dokument, prüft die Angaben und löscht das Dokument mit", async () => {
+  it("speichert mit Dokument, prüft die Angaben und löscht nur ohne Dokumente", async () => {
     await expect(createContract(input({ title: "" }), [])).rejects.toThrow(/Bezeichnung/);
     await expect(createContract(input({ ends_on: "2020-01-01" }), [])).rejects.toThrow(/vor dem Vertragsdatum/);
     const id = await createContract(input(), [doc]);
     await updateContract(id, input({ title: "Halle Mitte" }));
     expect((await get<Contract>("contracts", id))!.title).toBe("Halle Mitte");
     expect(await all("attachments")).toHaveLength(1);
-    await deleteContract(id);
-    expect(await all("contracts")).toHaveLength(0);
-    expect(await all("attachments")).toHaveLength(0);
+    await expect(deleteContract(id)).rejects.toThrow(/Laufzeit-Ende/);
+    expect(await all("attachments")).toHaveLength(1);
+    const plain = await createContract(input({ title: "Ohne Unterlagen" }), []);
+    await deleteContract(plain);
+    expect(await all("contracts")).toHaveLength(1);
   });
 
   it("bleibt mit Ausgaben über die Sicherung erhalten und blockiert das Einspielen in nicht leere Apps", async () => {

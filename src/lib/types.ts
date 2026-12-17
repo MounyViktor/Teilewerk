@@ -138,6 +138,8 @@ export interface Attachment {
   type: string;
   created_at: string;
   data: ArrayBuffer;
+  /** SHA-256 des Inhalts. Wird beim Speichern gesetzt, bei älteren Belegen beim ersten Start nachgetragen. */
+  sha256?: string;
 }
 
 export type ExpenseCategory = "werkzeug" | "verbrauch" | "roller" | "teile_neu" | "teile_gebraucht" | "vertrag" | "sonstiges";
@@ -167,6 +169,9 @@ export interface Expense {
   reference?: string;
   /** Link zur Rechnung, z. B. zur E-Mail oder zum Kundenkonto des Shops. */
   link?: string;
+  /** Storniert statt gelöscht (GoBD). Bleibt gespeichert, zählt aber nicht mehr. */
+  voided_at?: string | null;
+  void_reason?: string;
   created_at: string;
   updated_at: string;
 }
@@ -202,4 +207,7 @@ export interface AuditEntry {
   entity: string;
   entity_id: number | null;
   details: Record<string, unknown>;
+  /** Hash-Kette: Prüfsumme des Vorgängers und dieses Eintrags. Fehlt bei Einträgen vor der Einführung. */
+  prev?: string;
+  hash?: string;
 }

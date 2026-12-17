@@ -357,7 +357,7 @@ export function PartDetail({ id }: { id: number }) {
 function VehicleExpenses({ title }: { title: string }) {
   const key = title.trim().toLowerCase();
   const { data } = useData(async () => (await all<Expense>("expenses"))
-    .filter((e) => e.vehicle?.trim().toLowerCase() === key)
+    .filter((e) => !e.voided_at && e.vehicle?.trim().toLowerCase() === key)
     .sort((a, b) => a.date.localeCompare(b.date)), [key]);
   if (!data?.length) return null;
   return (

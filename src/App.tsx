@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { ensureArchive } from "./lib/archive";
 import { isInstalled, isIos, requestPersistence } from "./lib/device";
+import { ArchivePage } from "./pages/Archive";
 import { AppProvider, useRoute } from "./ui";
 import { ContractDetail, ContractsList, NewContract } from "./pages/Contracts";
 import { ExpenseDetail, ExpensesList, NewExpense } from "./pages/Expenses";
@@ -15,7 +17,7 @@ const TABS = [
   { to: "/teile", label: "Lager", icon: "▦", match: (r: string) => r.startsWith("/teile") },
   { to: "/verkaeufe", label: "Verkäufe", icon: "⇄", match: (r: string) => r.startsWith("/verkaeufe") },
   { to: "/rechnungen", label: "Rechnungen", icon: "≣", match: (r: string) => r.startsWith("/rechnungen") },
-  { to: "/mehr", label: "Mehr", icon: "⋯", match: (r: string) => ["/mehr", "/einstellungen", "/vorlagen", "/vertraege", "/ausgaben"].some((p) => r.startsWith(p)) },
+  { to: "/mehr", label: "Mehr", icon: "⋯", match: (r: string) => ["/mehr", "/einstellungen", "/vorlagen", "/vertraege", "/ausgaben", "/archiv"].some((p) => r.startsWith(p)) },
 ];
 
 function Page({ route }: { route: string }) {
@@ -54,6 +56,7 @@ function Page({ route }: { route: string }) {
   }
   if (seg[0] === "einstellungen") return <SettingsPage />;
   if (seg[0] === "vorlagen") return <FormsPage />;
+  if (seg[0] === "archiv") return <ArchivePage />;
   if (seg[0] === "mehr") return <More />;
   return <p className="muted">Seite nicht gefunden.</p>;
 }
@@ -72,10 +75,19 @@ function InstallHint() {
 }
 
 /**
+ * Beim Start einmal: Altbestand nachträglich versiegeln und Belege ohne Prüfsumme ergänzen (GoBD).
+ * Läuft still im Hintergrund; ist schon alles erledigt, wird nur das Protokoll kurz gelesen.
+ */
+function useArchiveSetup() {
+  useEffect(() => { ensureArchive().catch((e) => console.error("Archiv:", e)); }, []);
+}
+
+/**
  * Nur die Seiten, ohne eigene Navigation – so baut Budgetwerk Teilewerk ein.
  * `route` ist die interne Adresse (ohne Präfix), siehe setRouteBase in ui.tsx.
  */
 export function TeilewerkContent({ route }: { route: string }) {
+  useArchiveSetup();
   return (
     <AppProvider route={route}>
       <div className="tw">
@@ -90,6 +102,7 @@ export { setRouteBase } from "./ui";
 export function App() {
   const route = useRoute();
   useEffect(() => { void requestPersistence(); }, []);
+  useArchiveSetup();
   return (
     <AppProvider route={route}>
       <main className="tw">

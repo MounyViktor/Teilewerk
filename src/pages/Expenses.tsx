@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { all, get } from "../lib/db";
 import { saveFile } from "../lib/device";
-import { date, euro, todayBerlin } from "../lib/format";
-import { buildExpenseExport, createExpense, deleteExpense, importExpenses, knownVehicles, parseExpenseImport, updateExpense, type ExpenseInput } from "../lib/records";
+import { date, dateTime, euro, todayBerlin } from "../lib/format";
+import { buildExpenseExport, createExpense, importExpenses, isActiveExpense, knownVehicles, parseExpenseImport, updateExpense, voidExpense, type ExpenseInput } from "../lib/records";
 import { EXPENSE_CATEGORY_LABEL, type Expense, type ExpenseCategory, type Part } from "../lib/types";
 import { Link, Notice, useAction, useApp, useData } from "../ui";
 import { DocPicker, Documents, type PickedDoc } from "./Documents";
@@ -19,12 +19,15 @@ export function ExpensesList() {
   const { data, reload } = useData(() => all<Expense>("expenses"));
   const expenses = data ?? [];
   const years = [...new Set([todayBerlin().slice(0, 4), ...expenses.map((e) => e.date.slice(0, 4))])].sort().reverse();
-  const ofYear = expenses.filter((e) => e.date.startsWith(year));
+  const ofYearAll = expenses.filter((e) => e.date.startsWith(year));
+  const ofYear = ofYearAll.filter(isActiveExpense);
+  const [showVoided, setShowVoided] = useState(false);
+  const voidedCount = ofYearAll.length - ofYear.length;
   const vehiclesOfYear = [...new Set(ofYear.map((e) => e.vehicle?.trim()).filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b, "de"));
-  const list = ofYear.filter((e) => category === "alle" || e.category === category)
+  const list = (showVoided ? ofYearAll : ofYear).filter((e) => category === "alle" || e.category === category)
     .filter((e) => vehicle === "alle" || (vehicle === "ohne" ? !e.vehicle?.trim() : e.vehicle?.trim() === vehicle))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
-  const listSum = list.reduce((a, e) => a + e.total_cents, 0);
+  const listSum = list.filter(isActiveExpense).reduce((a, e) => a + e.total_cents, 0);
   const sum = ofYear.reduce((a, e) => a + e.total_cents, 0);
   const perCategory = CATEGORIES
     .map(([k, label]) => ({ k, label, cents: ofYear.filter((e) => e.category === k).reduce((a, e) => a + e.total_cents, 0) }))
@@ -61,6 +64,12 @@ export function ExpensesList() {
           <div key={c.k} className="spread small"><span>{c.label}</span><strong>{euro(c.cents)}</strong></div>
         ))}
       </div>
+      {voidedCount > 0 && (
+        <label className="onred small" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={showVoided} onChange={(e) => setShowVoided(e.target.checked)} />
+          {voidedCount} stornierte Ausgabe(n) anzeigen (zählen nicht mit)
+        </label>
+      )}
       {data && list.length === 0 && <p className="onred">Keine Ausgaben gefunden. Tippe auf „+ Ausgabe“.</p>}
       {list.length > 0 && (category !== "alle" || vehicle !== "alle") && (
         <p className="onred small">{list.length} Ausgabe(n) in dieser Auswahl: <strong>{euro(listSum)}</strong></p>
@@ -69,11 +78,11 @@ export function ExpensesList() {
         <div className="card list">
           {list.map((e) => (
             <Link key={e.id} to={`/ausgaben/${e.id}`} className="listrow">
-              <span>
-                <strong>{e.supplier}</strong>
+              <span style={e.voided_at ? { opacity: 0.6 } : undefined}>
+                <strong>{e.supplier}</strong>{e.voided_at && <> <span className="badge">storniert</span></>}
                 <span className="muted small block">{date(e.date)} · {EXPENSE_CATEGORY_LABEL[e.category]}{e.vehicle && ` · für ${e.vehicle}`}{e.description && ` · ${e.description}`}</span>
               </span>
-              <strong style={{ whiteSpace: "nowrap" }}>{euro(e.total_cents)}</strong>
+              <strong style={{ whiteSpace: "nowrap", textDecoration: e.voided_at ? "line-through" : undefined }}>{euro(e.total_cents)}</strong>
             </Link>
           ))}
         </div>
@@ -193,7 +202,7 @@ export function NewExpense({ prefill }: { prefill?: ExpensePrefill }) {
 }
 
 export function ExpenseDetail({ id }: { id: number }) {
-  const { go, show } = useApp();
+  const { show } = useApp();
   const { busy, run } = useAction();
   const { data, reload } = useData(async () => ({ expense: await get<Expense>("expenses", id), parts: await all<Part>("parts") }), [id]);
   if (!data) return null;
@@ -204,28 +213,39 @@ export function ExpenseDetail({ id }: { id: number }) {
       <p className="back"><Link to="/ausgaben">‹ Ausgaben</Link></p>
       <h1>{x.supplier}</h1>
       <Notice />
+      {x.voided_at && (
+        <div className="notice warn">
+          <strong>Storniert</strong> am {dateTime(x.voided_at)}{x.void_reason && <>: {x.void_reason}</>}.
+          Die Ausgabe bleibt mit ihren Belegen gespeichert, zählt aber nicht mehr mit.
+        </div>
+      )}
       <div className="card">
-        <div className="stat">{euro(x.total_cents)}</div>
+        <div className="stat" style={x.voided_at ? { textDecoration: "line-through" } : undefined}>{euro(x.total_cents)}</div>
         <div className="muted">{EXPENSE_CATEGORY_LABEL[x.category]} · {date(x.date)}</div>
         {x.description && <p>{x.description}</p>}
         <ExpenseReferences expense={x} parts={data.parts} />
         {x.note && <p className="muted small" style={{ whiteSpace: "pre-wrap" }}>{x.note}</p>}
       </div>
       <h2>Belege</h2>
-      <Documents owner={`expense:${x.id}`} hint="Foto vom Kassenbon oder Rechnung als PDF. Belege müssen aufbewahrt werden." />
-      <h2>Bearbeiten</h2>
-      <form className="card" key={x.updated_at} onSubmit={(e) => {
-        e.preventDefault();
-        const input = readForm(e);
-        void run(async () => { await updateExpense(x.id, input); show({ ok: "Gespeichert." }); reload(); });
-      }}>
-        <ExpenseFields expense={x} />
-        <button type="submit" className="wide" disabled={busy}>Speichern</button>
-      </form>
-      <button type="button" className="danger onred-danger wide" disabled={busy} onClick={() => {
-        if (!window.confirm("Ausgabe samt Belegen löschen?")) return;
-        void run(async () => { await deleteExpense(x.id); go("/ausgaben", { ok: "Ausgabe gelöscht." }); });
-      }}>Ausgabe löschen</button>
+      <Documents owner={`expense:${x.id}`} hint="Foto vom Kassenbon oder Rechnung als PDF. Belege müssen aufbewahrt werden und lassen sich nach dem Speichern nicht mehr löschen, nur ergänzen." />
+      {!x.voided_at && (
+        <>
+          <h2>Bearbeiten</h2>
+          <form className="card" key={x.updated_at} onSubmit={(e) => {
+            e.preventDefault();
+            const input = readForm(e);
+            void run(async () => { await updateExpense(x.id, input); show({ ok: "Gespeichert. Der vorherige Stand bleibt im Protokoll erhalten." }); reload(); });
+          }}>
+            <ExpenseFields expense={x} />
+            <button type="submit" className="wide" disabled={busy}>Speichern</button>
+          </form>
+          <button type="button" className="danger onred-danger wide" disabled={busy} onClick={() => {
+            const reason = window.prompt("Ausgabe stornieren? Sie bleibt mit ihren Belegen gespeichert, zählt aber nicht mehr mit.\n\nGrund (z. B. „doppelt erfasst“):");
+            if (reason === null) return;
+            void run(async () => { await voidExpense(x.id, reason); show({ ok: "Ausgabe storniert." }); reload(); });
+          }}>Ausgabe stornieren</button>
+        </>
+      )}
     </>
   );
 }

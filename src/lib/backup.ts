@@ -4,6 +4,8 @@ import { all, get, replaceAllData, tx, type Tx } from "./db";
 import { invoicesCsv, sha256Hex, UserError, type ImportInvoice } from "./business";
 import { todayBerlin } from "./format";
 import { expensesCsv } from "./records";
+import { ensureArchive, SYSTEM_ACTIONS } from "./archive";
+import { sha256Sync } from "./hash";
 import type { Attachment, AuditEntry, Contract, Expense, Invoice, Part, Photo, Sale, Settings } from "./types";
 
 const FORMAT = "teilewerk-backup";
@@ -164,6 +166,7 @@ async function parseBackup(zipData: ArrayBuffer): Promise<ParsedBackup> {
   for (const { file, ...m } of (d.attachments ?? []) as (Omit<Attachment, "data"> & { file: string })[]) {
     const content = files[file];
     if (!content) throw new UserError(`In der Sicherung fehlt das Dokument „${m.name}“.`);
+    if (m.sha256 && sha256Sync(content) !== m.sha256) throw new UserError(`Das Dokument „${m.name}“ in der Sicherung ist beschädigt (Prüfsumme stimmt nicht).`);
     attachments.push({ ...m, data: toBuffer(content) });
   }
 
@@ -213,12 +216,12 @@ export async function restoreBackup(zipData: ArrayBuffer): Promise<{ parts: numb
   const { d } = p;
   await tx(["settings", "parts", "photos", "photo_data", "sales", "invoices", "invoice_counter", "audit", "meta", "attachments", "expenses", "contracts"], "readwrite", async (t) => {
     await writeParsed(t, p);
-    const lastId = d.audit.reduce((m, a) => Math.max(m, a.id), 0);
-    const auditId = (await t.add("audit", {
-      at: new Date().toISOString(), action: "sicherung_eingespielt", entity: "backup", entity_id: null, details: { created_at: d.created_at },
-    })) as number;
-    await t.put("meta", { at: d.created_at, auditId: Math.max(lastId, auditId) }, "last_backup");
+    await t.audit("sicherung_eingespielt", "backup", null, { created_at: d.created_at });
+    // Alles bis hierher stammt aus der Sicherung und gilt als gesichert.
+    const lastId = (await t.all<AuditEntry>("audit")).reduce((m, a) => Math.max(m, a.id), 0);
+    await t.put("meta", { at: d.created_at, auditId: lastId }, "last_backup");
   });
+  await ensureArchive({ full: true });
   return { parts: d.parts.length, invoices: p.invoices.length };
 }
 
@@ -242,8 +245,8 @@ export async function replaceWithBackup(zipData: ArrayBuffer): Promise<{ parts: 
     .flatMap((a) => ((a.details?.invoices ?? []) as { number: string; sha: string; issued_at: string }[]).map((x) => `${x.number}|${x.sha}|${x.issued_at}`)));
   const missingInv = localInvoices.filter((i) => remoteInv.get(i.number) !== i.pdf_sha256 && !removedAsTest.has(`${i.number}|${i.pdf_sha256}|${i.issued_at}`));
   const remoteAudit = new Map(p.d.audit.map((a) => [a.id, `${a.at}|${a.action}`]));
-  // Ein früheres Einspielen auf diesem Gerät ist keine eigene Änderung.
-  const missingAudit = localAudit.filter((a) => a.action !== "sicherung_eingespielt" && remoteAudit.get(a.id) !== `${a.at}|${a.action}`);
+  // Ein früheres Einspielen und das Versiegeln/Einrichten des Archivs entstehen auf jedem Gerät von selbst: keine eigene Änderung.
+  const missingAudit = localAudit.filter((a) => !SYSTEM_ACTIONS.has(a.action) && remoteAudit.get(a.id) !== `${a.at}|${a.action}`);
   if (missingInv.length || missingAudit.length) {
     throw new UserError(missingInv.length
       ? `Auf diesem Gerät gibt es ${missingInv.length === 1 ? "eine Rechnung" : `${missingInv.length} Rechnungen`}, die im anderen Stand fehlt (${missingInv.map((i) => i.number).join(", ")}). Teilewerk wurde nicht überschrieben.`
@@ -254,5 +257,6 @@ export async function replaceWithBackup(zipData: ArrayBuffer): Promise<{ parts: 
     await writeParsed(t, p);
     await t.put("meta", { at: p.d.created_at, auditId: lastId }, "last_backup");
   });
+  await ensureArchive({ full: true });
   return { parts: p.d.parts.length, invoices: p.invoices.length };
 }

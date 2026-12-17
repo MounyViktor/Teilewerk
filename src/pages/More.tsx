@@ -94,6 +94,7 @@ export function More() {
       <div className="card list">
         <Link to="/ausgaben" className="listrow"><span>Ausgaben (Einkäufe und Belege)</span><span aria-hidden="true">›</span></Link>
         <Link to="/vertraege" className="listrow"><span>Verträge</span><span aria-hidden="true">›</span></Link>
+        <Link to="/archiv" className="listrow"><span>Archiv und Prüfung (GoBD)</span><span aria-hidden="true">›</span></Link>
         <Link to="/vorlagen" className="listrow"><span>Vorlagen zum Herunterladen</span><span aria-hidden="true">›</span></Link>
         <Link to="/einstellungen" className="listrow"><span>Einstellungen (Rechnungsdaten)</span><span aria-hidden="true">›</span></Link>
       </div>

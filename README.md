@@ -56,12 +56,26 @@ Ohne Zustimmung gelten 2 Jahre, dann bleibt der Haken aus. Der Text ist ein Vors
 
 ## Ausgaben und Verträge
 
-Unter **Ausgaben** erfasst du Einkäufe mit Kategorie (Werkzeug, Verbrauchsmaterial, Roller, Rollerteile neu, Rollerteile gebraucht, Sonstiges), Betrag brutto und Beleg. Pro Jahr gibt es Summen und einen ZIP-Export mit CSV und allen Belegen.
+Unter **Ausgaben** erfasst du Einkäufe mit Kategorie (Werkzeug, Verbrauchsmaterial, Roller, Rollerteile neu, Rollerteile gebraucht, Sonstiges), Betrag brutto und Beleg. Pro Jahr gibt es Summen und einen ZIP-Export mit CSV und allen Belegen. Falsch erfasste Ausgaben werden storniert, nicht gelöscht (siehe GoBD-Archiv).
 Der Ankaufspreis am Roller im Lager ist nur eine interne Angabe: Den Ankauf zusätzlich als Ausgabe eintragen, sonst fehlt er in der Auswertung.
 
 Unter **Mehr → Verträge** legst du Verträge mit Art, Vertragspartner, Datum und Dokumenten ab. Zahlungen dafür, etwa die Autoversicherung, trägst du selbst als Ausgabe in der Kategorie „Verträge und Versicherungen“ ein, auf Wunsch direkt über den Knopf am Vertrag. Es wird nichts automatisch gebucht. Beides ist Teil der Sicherung.
 
 Das Feld **Ausgaben (€ pro Monat)** am Vertrag fließt in die monatlichen Kosten auf der Übersicht: alle laufenden Verträge plus die Ausgaben des aktuellen Monats. Eine als Ausgabe eingetragene Rate desselben Vertrags zählt dabei nicht doppelt. In die Jahres-Ausgaben und den Export kommt nur, was als Ausgabe eingetragen ist.
+
+## GoBD-Archiv (Mehr → Archiv und Prüfung)
+
+- **Prüfsummen:** Jeder Beleg und jede Rechnung bekommt beim Speichern eine SHA-256-Prüfsumme. Der Inhalt eines gespeicherten Belegs lässt sich nicht ersetzen.
+- **Nichts löschen:** Ausgaben werden **storniert** (mit Grund) statt gelöscht. Sie bleiben samt Belegen gespeichert, zählen aber nicht mehr in Summen und Export. Belege von Ausgaben und Verträgen lassen sich nur ergänzen. Verträge mit Dokumenten lassen sich nicht löschen.
+- **Versionierung:** Änderungen an Ausgaben, Verträgen und Einstellungen halten den vorherigen Stand vollständig im Protokoll fest.
+- **Hash-Kette:** Jeder Protokolleintrag enthält die Prüfsumme seines Vorgängers. Wer einen Eintrag ändert, löscht oder einschiebt, bricht die Kette.
+- **Nachträglich für den Altbestand:** Beim ersten Start dieser Version werden die bisherigen Protokolleinträge versiegelt (`protokoll_versiegelt`), fehlende Prüfsummen ergänzt und alle vorhandenen Belege und Rechnungen mit Prüfsumme festgehalten (`archiv_eingerichtet`). Bestehende Daten werden dabei nicht verändert. Das belegt, dass der Bestand ab diesem Zeitpunkt unverändert ist, nicht für die Zeit davor.
+- **Integritätsprüfung:** rechnet Kette, Belege und Rechnungs-PDFs nach und meldet fehlende Belege oder gelöschte Ausgaben. Den angezeigten Kontrollwert ab und zu außerhalb der App notieren.
+- **Prüfer-Export:** ZIP je Jahr mit Rechnungen, allen Ausgaben (auch stornierte), Belegen, vollständigem Protokoll, Prüfbericht, Verfahrensdokumentation und `pruefsummen.sha256` (prüfbar mit `sha256sum -c`).
+- **Verfahrensdokumentation:** Vorlage mit den Daten aus den Einstellungen; Stellen mit [bitte ergänzen] einmal selbst ausfüllen.
+
+Grenzen: Der Schutz wirkt innerhalb der App. Wer die Website-Daten löscht oder die Datenbank mit Entwicklerwerkzeugen bearbeitet, umgeht die Sperren – die Prüfung macht das aber sichtbar.
+Der Abgleich bleibt mit älteren App-Versionen kompatibel (Sicherungsformat unverändert, neue Felder werden ergänzt).
 
 ## Vorlagen
 

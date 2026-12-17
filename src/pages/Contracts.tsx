@@ -143,7 +143,7 @@ export function ContractDetail({ id }: { id: number }) {
         <button type="submit" className="wide" disabled={busy}>Speichern</button>
       </form>
       <button type="button" className="danger onred-danger wide" disabled={busy} onClick={() => {
-        if (!window.confirm("Vertrag samt Dokumenten löschen?")) return;
+        if (!window.confirm("Vertrag löschen? Das geht nur, solange er keine Dokumente hat.")) return;
         void run(async () => { await deleteContract(c.id); go("/vertraege", { ok: "Vertrag gelöscht." }); });
       }}>Vertrag löschen</button>
     </>

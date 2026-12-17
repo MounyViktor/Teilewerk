@@ -1,5 +1,5 @@
 // Geschäftsregeln aus Teilewerk (dort teils als Datenbank-Regeln und Trigger umgesetzt).
-import { all, byIndex, get, tx, type Tx } from "./db";
+import { all, byIndex, get, isProtectedOwner, tx, type Tx } from "./db";
 import { date, dateTime, parseEuro, todayBerlin } from "./format";
 import { loadLogo, renderInvoicePdf, type InvoiceSnapshot } from "./invoice-pdf";
 import { gewaehrleistungRechnung, hatWiderrufsrecht } from "./legal";
@@ -46,7 +46,8 @@ export async function saveSettings(s: Settings) {
       throw new UserError("Die nächste Rechnungsnummer ist gesperrt, weil es schon Rechnungen gibt.");
     }
     await t.put("settings", s, 1);
-    await t.audit("einstellungen_geaendert", "settings", 1);
+    const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => (old?.[k] ?? "") !== (s[k] ?? ""));
+    await t.audit("einstellungen_geaendert", "settings", 1, { changed, old: old ? Object.fromEntries(changed.map((k) => [k, old[k] ?? ""])) : null });
   });
 }
 
@@ -152,9 +153,10 @@ export async function deletePart(id: number) {
       await t.delete("photos", ph.id);
       await t.delete("photo_data", ph.id);
     }
-    for (const a of await t.byIndex<Attachment>("attachments", "owner", `part:${id}`)) await t.delete("attachments", a.id);
+    const removed: number[] = [];
+    for (const a of await t.byIndex<Attachment>("attachments", "owner", `part:${id}`)) { await t.delete("attachments", a.id); removed.push(a.id); }
     await t.delete("parts", id);
-    await t.audit("teil_geloescht", "part", id);
+    await t.audit("teil_geloescht", "part", id, { removed_attachments: removed });
   });
 }
 
@@ -271,9 +273,10 @@ export async function deleteSale(id: number) {
       const p = await t.get<Part>("parts", item.part_id);
       if (p?.status === "reserviert") await t.put("parts", { ...p, status: "lager", updated_at: now() });
     }
-    for (const a of await t.byIndex<Attachment>("attachments", "owner", `sale:${id}`)) await t.delete("attachments", a.id);
+    const removed: number[] = [];
+    for (const a of await t.byIndex<Attachment>("attachments", "owner", `sale:${id}`)) { await t.delete("attachments", a.id); removed.push(a.id); }
     await t.delete("sales", id);
-    await t.audit("verkauf_geloescht", "sale", id);
+    await t.audit("verkauf_geloescht", "sale", id, { removed_attachments: removed });
   });
 }
 
@@ -285,23 +288,27 @@ export type AttachmentOwner = `part:${number}` | `sale:${number}` | `expense:${n
 
 export async function addAttachment(owner: AttachmentOwner, doc: { name: string; type: string; data: ArrayBuffer }): Promise<number> {
   return tx(["attachments", "audit"], "readwrite", async (t) => {
-    const id = await t.add("attachments", { owner, name: doc.name, type: doc.type, data: doc.data, created_at: now() }) as number;
-    await t.audit("dokument_hinzugefuegt", "attachment", id, { owner, name: doc.name });
-    return id;
+    const a = await t.addDocument({ owner, name: doc.name, type: doc.type, data: doc.data, created_at: now() });
+    await t.audit("dokument_hinzugefuegt", "attachment", a.id, { owner, name: doc.name, attachments: [a] });
+    return a.id;
   });
 }
 
-/** Nachweise eines Verkaufs bleiben ab der ersten Rechnung erhalten. Ergänzen ist weiter möglich. */
+/**
+ * Nachweise eines Verkaufs bleiben ab der ersten Rechnung erhalten, Belege von Ausgaben und Verträgen immer.
+ * Ergänzen ist weiter möglich.
+ */
 export async function deleteAttachment(id: number) {
   await tx(["attachments", "invoices", "audit"], "readwrite", async (t) => {
     const a = await t.get<Attachment>("attachments", id);
     if (!a) return;
+    if (isProtectedOwner(a.owner)) throw new UserError("Belege von Ausgaben und Verträgen müssen aufbewahrt werden und lassen sich nicht löschen.");
     const saleId = /^sale:(\d+)$/.exec(a.owner)?.[1];
     if (saleId && (await t.byIndex<Invoice>("invoices", "sale_id", Number(saleId))).length) {
       throw new UserError("Dieser Verkauf hat eine Rechnung. Seine Dokumente lassen sich nicht mehr löschen.");
     }
     await t.delete("attachments", id);
-    await t.audit("dokument_geloescht", "attachment", id, { owner: a.owner, name: a.name });
+    await t.audit("dokument_geloescht", "attachment", id, { owner: a.owner, name: a.name, sha256: a.sha256, removed_attachments: [id] });
   });
 }
 
@@ -491,7 +498,8 @@ export async function removeTestSale(saleId: number): Promise<{ removed: string[
       const p = await t.get<Part>("parts", item.part_id);
       if (p && p.status !== "lager") await t.put("parts", { ...p, status: "lager", updated_at: now() });
     }
-    for (const a of await t.byIndex<Attachment>("attachments", "owner", `sale:${saleId}`)) await t.delete("attachments", a.id);
+    const removed: number[] = [];
+    for (const a of await t.byIndex<Attachment>("attachments", "owner", `sale:${saleId}`)) { await t.delete("attachments", a.id); removed.push(a.id); }
     for (const i of mine) await t.deleteTestInvoice(i.id);
     await t.delete("sales", saleId);
     let nextNumber: number | null = null;
@@ -502,6 +510,7 @@ export async function removeTestSale(saleId: number): Promise<{ removed: string[
     }
     await t.audit("testverkauf_entfernt", "sale", saleId, {
       buyer: sale.buyer_name, invoices: mine.map((i) => ({ number: i.number, sha: i.pdf_sha256, issued_at: i.issued_at, total: i.total_cents })),
+      removed_attachments: removed,
     });
     return { removed: mine.map((i) => i.number), nextNumber };
   });

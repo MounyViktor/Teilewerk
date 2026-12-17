@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { addAttachment, deleteAttachment, loadSettings, UserError, type AttachmentOwner } from "../lib/business";
-import { byIndex } from "../lib/db";
+import { byIndex, isProtectedOwner } from "../lib/db";
 import { processDocument, saveFile } from "../lib/device";
 import { loadLogo, renderWarrantyPdf } from "../lib/invoice-pdf";
 import { dateTime } from "../lib/format";
@@ -9,7 +9,9 @@ import type { Attachment } from "../lib/types";
 import { useAction, useApp, useData } from "../ui";
 
 /** Dokumentenliste für einen Roller oder Verkauf: Papiere, Gutachten, Screenshots, unterschriebene Vereinbarungen. */
-export function Documents({ owner, locked, hint }: { owner: AttachmentOwner; locked?: boolean; hint?: string }) {
+export function Documents({ owner, locked: lockedProp, hint }: { owner: AttachmentOwner; locked?: boolean; hint?: string }) {
+  // Belege von Ausgaben und Verträgen sind aufbewahrungspflichtig (GoBD): nur ergänzen, nie löschen.
+  const locked = lockedProp || isProtectedOwner(owner);
   const { show } = useApp();
   const { busy, run } = useAction();
   const { data, reload } = useData(() => byIndex<Attachment>("attachments", "owner", owner), [owner]);
@@ -21,7 +23,7 @@ export function Documents({ owner, locked, hint }: { owner: AttachmentOwner; loc
         <div key={a.id} className="listrow invrow">
           <span>
             <strong>{a.name}</strong>
-            <span className="muted small block">{dateTime(a.created_at)}</span>
+            <span className="muted small block">{dateTime(a.created_at)}{a.sha256 && <> · SHA-256 {a.sha256.slice(0, 12)}…</>}</span>
           </span>
           <span className="row" style={{ flexWrap: "nowrap", gap: 4 }}>
             <button type="button" className="secondary small" onClick={() => void run(async () => {

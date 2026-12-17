@@ -43,7 +43,7 @@ export function Home() {
         <Link to="/teile?status=reserviert" className="card plain"><div className="muted">Reserviert</div><div className="stat">{parts.filter((p) => p.status === "reserviert").length}</div></Link>
         <Link to="/verkaeufe" className="card plain"><div className="muted">Verkäufe ohne Rechnung</div><div className="stat">{open.length}</div></Link>
         <Link to="/rechnungen" className="card plain"><div className="muted">Rechnungssumme {year}</div><div className="stat">{euro(umsatz)}</div><div className="muted">Kleinunternehmergrenze im Blick behalten</div></Link>
-        <Link to="/ausgaben" className="card plain"><div className="muted">Ausgaben {year}</div><div className="stat">{euro(expenses.filter((e) => e.date.startsWith(year)).reduce((a, e) => a + e.total_cents, 0))}</div></Link>
+        <Link to="/ausgaben" className="card plain"><div className="muted">Ausgaben {year}</div><div className="stat">{euro(expenses.filter((e) => !e.voided_at && e.date.startsWith(year)).reduce((a, e) => a + e.total_cents, 0))}</div></Link>
         <Link to="/vertraege" className="card plain"><div className="muted">Monatliche Kosten {monthName}</div><div className="stat">{euro(costs.totalCents)}</div><div className="muted">Verträge {euro(costs.contractCents)} + Ausgaben {euro(costs.expenseCents)}</div></Link>
       </div>
       <div className="actions">

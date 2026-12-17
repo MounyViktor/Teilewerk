@@ -13,13 +13,21 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface NewDocument { name: string; type: string; data: ArrayBuffer }
 
+/** Speichert Belege und gibt Nummer und Prüfsumme je Beleg zurück, damit das Protokoll sie festhält. */
 async function addDocs(t: Tx, owner: string, docs: NewDocument[]) {
-  for (const d of docs) await t.add("attachments", { owner, name: d.name, type: d.type, data: d.data, created_at: now() });
+  const out: { id: number; name: string; sha256: string }[] = [];
+  for (const d of docs) out.push(await t.addDocument({ owner, name: d.name, type: d.type, data: d.data, created_at: now() }));
+  return out;
 }
 
-async function dropDocs(t: Tx, owner: string) {
-  for (const a of await t.byIndex<Attachment>("attachments", "owner", owner)) await t.delete("attachments", a.id);
-}
+/** Stornierte Ausgaben bleiben gespeichert, zählen aber nirgends mehr mit. */
+export const isActiveExpense = (e: Expense) => !e.voided_at;
+
+/** Fachliche Felder einer Ausgabe, für das Protokoll (vorher/nachher). */
+const expenseFields = (e: Expense | ReturnType<typeof readExpense>) => ({
+  date: e.date, category: e.category, supplier: e.supplier, description: e.description, total_cents: e.total_cents,
+  note: e.note, vehicle: e.vehicle ?? "", reference: e.reference ?? "", link: e.link ?? "",
+});
 
 // --- Ausgaben ---
 
@@ -70,8 +78,8 @@ export async function createExpense(i: ExpenseInput, docs: NewDocument[]): Promi
   return tx(["expenses", "attachments", "audit"], "readwrite", async (t) => {
     const ts = now();
     const id = await t.add("expenses", { ...d, created_at: ts, updated_at: ts }) as number;
-    await addDocs(t, `expense:${id}`, docs);
-    await t.audit("ausgabe_angelegt", "expense", id, { supplier: d.supplier, total: d.total_cents });
+    const attachments = await addDocs(t, `expense:${id}`, docs);
+    await t.audit("ausgabe_angelegt", "expense", id, { supplier: d.supplier, total: d.total_cents, data: expenseFields(d), attachments });
     return id;
   });
 }
@@ -81,18 +89,31 @@ export async function updateExpense(id: number, i: ExpenseInput) {
   await tx(["expenses", "audit"], "readwrite", async (t) => {
     const old = await t.get<Expense>("expenses", id);
     if (!old) throw new UserError("Ausgabe nicht gefunden.");
+    if (old.voided_at) throw new UserError("Diese Ausgabe ist storniert und lässt sich nicht mehr ändern.");
+    const before = expenseFields(old);
+    const after = expenseFields(d);
+    const changed = Object.keys(after).filter((k) => before[k as keyof typeof before] !== after[k as keyof typeof after]);
+    if (!changed.length) return;
     await t.put("expenses", { ...old, ...d, updated_at: now() });
-    await t.audit("ausgabe_geaendert", "expense", id, { before: old.total_cents, total: d.total_cents });
+    // Versionierung: Der alte Stand bleibt im Protokoll vollständig erhalten.
+    await t.audit("ausgabe_geaendert", "expense", id, { before: old.total_cents, total: d.total_cents, changed, old: before, new: after });
   });
 }
 
-export async function deleteExpense(id: number) {
-  await tx(["expenses", "attachments", "audit"], "readwrite", async (t) => {
+/**
+ * Storno statt Löschen (GoBD): Die Ausgabe und ihre Belege bleiben gespeichert und im Prüfer-Export sichtbar,
+ * zählen aber nicht mehr in Summen, EÜR-Liste und Ausgaben-Export.
+ */
+export async function voidExpense(id: number, reason: string) {
+  const why = reason.trim();
+  if (!why) throw new UserError("Bitte einen Grund für das Storno angeben, z. B. „doppelt erfasst“.");
+  await tx(["expenses", "audit"], "readwrite", async (t) => {
     const old = await t.get<Expense>("expenses", id);
-    if (!old) return;
-    await dropDocs(t, `expense:${id}`);
-    await t.delete("expenses", id);
-    await t.audit("ausgabe_geloescht", "expense", id, { supplier: old.supplier, total: old.total_cents, date: old.date });
+    if (!old) throw new UserError("Ausgabe nicht gefunden.");
+    if (old.voided_at) throw new UserError("Diese Ausgabe ist schon storniert.");
+    const ts = now();
+    await t.put("expenses", { ...old, voided_at: ts, void_reason: why, updated_at: ts });
+    await t.audit("ausgabe_storniert", "expense", id, { supplier: old.supplier, total: old.total_cents, date: old.date, reason: why });
   });
 }
 
@@ -106,7 +127,7 @@ export async function expensesCsv(year: number, attachments?: Attachment[]): Pro
   const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
   const lines = [
     ["Datum", "Kategorie", "Lieferant", "Beschreibung", "Betrag EUR (brutto)", "Belege", "Wofür", "Beleg-Nr.", "Link"].join(";"),
-    ...expenses.filter((e) => yearOf(e.date) === year).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id).map((e) => [
+    ...expenses.filter((e) => yearOf(e.date) === year && isActiveExpense(e)).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id).map((e) => [
       e.date.split("-").reverse().join("."), EXPENSE_CATEGORY_LABEL[e.category], esc(e.supplier), esc(e.description), money(e.total_cents),
       docs.filter((d) => d.owner === `expense:${e.id}`).length,
       esc(e.vehicle ?? ""), esc(e.reference ?? ""), esc(e.link ?? ""),
@@ -118,7 +139,7 @@ export async function expensesCsv(year: number, attachments?: Attachment[]): Pro
 /** Alle Ausgaben eines Jahres als CSV plus Belege, nach Kategorie sortiert. */
 export async function buildExpenseExport(year: number): Promise<{ file: File; count: number; receipts: number }> {
   const [expenses, docs] = await Promise.all([all<Expense>("expenses"), all<Attachment>("attachments")]);
-  const selected = expenses.filter((e) => yearOf(e.date) === year);
+  const selected = expenses.filter((e) => yearOf(e.date) === year && isActiveExpense(e));
   const files: Zippable = { [`ausgaben_${year}.csv`]: strToU8(await expensesCsv(year, docs)) };
   let receipts = 0;
   for (const e of selected) {
@@ -213,8 +234,8 @@ export async function importExpenses(items: ImportExpense[]): Promise<{ imported
         date: e.date, category: e.category, supplier: e.supplier, description: (e.description ?? "").trim(), total_cents: e.total_cents,
         note: (e.note ?? "").trim(), vehicle: e.vehicle, reference: e.reference, link: e.link, created_at: ts, updated_at: ts,
       }) as number;
-      if (receipt) await addDocs(t, `expense:${id}`, [receipt]);
-      await t.audit("ausgabe_importiert", "expense", id, { supplier: e.supplier, total: e.total_cents, date: e.date });
+      const attachments = receipt ? await addDocs(t, `expense:${id}`, [receipt]) : [];
+      await t.audit("ausgabe_importiert", "expense", id, { supplier: e.supplier, total: e.total_cents, date: e.date, attachments });
       imported++;
     }
     return { imported, skipped };
@@ -251,7 +272,7 @@ export function monthlyCosts(contracts: Contract[], expenses: Expense[], day: st
   const titles = new Set(running.map((c) => c.title.toLowerCase()));
   const contractCents = running.reduce((a, c) => a + (c.monthly_cents ?? 0), 0);
   const expenseCents = expenses
-    .filter((e) => e.date.slice(0, 7) === month && !(e.category === "vertrag" && titles.has(e.description.trim().toLowerCase())))
+    .filter((e) => isActiveExpense(e) && e.date.slice(0, 7) === month && !(e.category === "vertrag" && titles.has(e.description.trim().toLowerCase())))
     .reduce((a, e) => a + e.total_cents, 0);
   return { contractCents, expenseCents, totalCents: contractCents + expenseCents };
 }
@@ -261,8 +282,8 @@ export async function createContract(i: ContractInput, docs: NewDocument[]): Pro
   return tx(["contracts", "attachments", "audit"], "readwrite", async (t) => {
     const ts = now();
     const id = await t.add("contracts", { ...d, created_at: ts, updated_at: ts }) as number;
-    await addDocs(t, `contract:${id}`, docs);
-    await t.audit("vertrag_angelegt", "contract", id, { title: d.title });
+    const attachments = await addDocs(t, `contract:${id}`, docs);
+    await t.audit("vertrag_angelegt", "contract", id, { title: d.title, attachments });
     return id;
   });
 }
@@ -273,16 +294,21 @@ export async function updateContract(id: number, i: ContractInput) {
     const old = await t.get<Contract>("contracts", id);
     if (!old) throw new UserError("Vertrag nicht gefunden.");
     await t.put("contracts", { ...old, ...d, updated_at: now() });
-    await t.audit("vertrag_geaendert", "contract", id, { title: d.title });
+    const { created_at: _c, updated_at: _u, id: _i, ...before } = old;
+    await t.audit("vertrag_geaendert", "contract", id, { title: d.title, old: before, new: d });
   });
 }
 
+/** Löschen nur ohne Dokumente: Vertragsunterlagen sind aufbewahrungspflichtig. Erledigte Verträge bekommen ein Laufzeit-Ende. */
 export async function deleteContract(id: number) {
   await tx(["contracts", "attachments", "audit"], "readwrite", async (t) => {
     const old = await t.get<Contract>("contracts", id);
     if (!old) return;
-    await dropDocs(t, `contract:${id}`);
+    if ((await t.byIndex<Attachment>("attachments", "owner", `contract:${id}`)).length) {
+      throw new UserError("Dieser Vertrag hat Dokumente, die aufbewahrt werden müssen. Trage statt Löschen ein Laufzeit-Ende ein.");
+    }
     await t.delete("contracts", id);
-    await t.audit("vertrag_geloescht", "contract", id, { title: old.title, partner: old.partner });
+    const { created_at: _c, updated_at: _u, id: _i, ...before } = old;
+    await t.audit("vertrag_geloescht", "contract", id, { title: old.title, partner: old.partner, old: before });
   });
 }
