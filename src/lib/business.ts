@@ -446,6 +446,68 @@ export async function cancelInvoice(invoiceId: number, reason: string, partsBack
 }
 
 // ---------------------------------------------------------------------------
+// Testverkauf ganz entfernen: nur für Verkäufe, deren Rechnungen niemand bekommen hat.
+// ---------------------------------------------------------------------------
+
+/** So lange nach der letzten Rechnung lässt sich ein Testverkauf noch entfernen. */
+export const TEST_REMOVAL_HOURS = 48;
+
+/**
+ * Prüft, ob ein Verkauf als Test ganz entfernt werden darf. Bedingungen, damit keine Lücke im Nummernkreis entsteht
+ * und keine echte Rechnung verschwindet: Seine Rechnungen sind die neuesten Nummern überhaupt, und die neueste ist
+ * höchstens 48 Stunden alt. Gibt den Grund zurück, warum nicht, oder null.
+ */
+export async function testRemovalBlocker(saleId: number): Promise<string | null> {
+  const invoices = await all<Invoice>("invoices");
+  const mine = invoices.filter((i) => i.sale_id === saleId);
+  if (!mine.length) return null;
+  const nums = mine.map((i) => runningNumber(i.number));
+  if (nums.some((n) => n === null)) return "Die Rechnungsnummern dieses Verkaufs haben ein unbekanntes Format.";
+  const lowest = Math.min(...(nums as number[]));
+  const later = invoices.filter((i) => i.sale_id !== saleId && (runningNumber(i.number) ?? 0) > lowest);
+  if (later.length) {
+    const sales = [...new Set(later.map((i) => i.sale_id))].filter((x) => x);
+    return `Danach gibt es schon ${later.map((i) => i.number).join(", ")}${sales.length ? ` (Verkauf ${sales.map((x) => `#${x}`).join(", ")})` : ""}. Den späteren Verkauf zuerst entfernen, damit keine Lücke in den Nummern entsteht.`;
+  }
+  const newest = Math.max(...mine.map((i) => Date.parse(i.issued_at)));
+  if (Date.now() - newest > TEST_REMOVAL_HOURS * 3_600_000) return `Die Rechnung ist älter als ${TEST_REMOVAL_HOURS} Stunden. Dann geht nur noch „Verkauf rückgängig machen“ mit Storno.`;
+  return null;
+}
+
+/**
+ * Entfernt einen Testverkauf samt Rechnungen, als wäre er nie passiert: Teile zurück ins Lager,
+ * der Nummernkreis zählt wieder ab der ersten Nummer dieses Verkaufs. Im Protokoll bleibt ein Eintrag
+ * mit Nummern und Prüfsummen, damit nachvollziehbar ist, warum diese Nummern neu vergeben werden.
+ */
+export async function removeTestSale(saleId: number): Promise<{ removed: string[]; nextNumber: number | null }> {
+  const blocker = await testRemovalBlocker(saleId);
+  if (blocker) throw new UserError(blocker);
+  return tx(["parts", "sales", "invoices", "invoice_counter", "attachments", "audit"], "readwrite", async (t) => {
+    const sale = await t.get<Sale>("sales", saleId);
+    if (!sale) throw new UserError("Verkauf nicht gefunden.");
+    const mine = (await t.all<Invoice>("invoices")).filter((i) => i.sale_id === saleId);
+    for (const item of sale.items) {
+      if (item.part_id == null) continue;
+      const p = await t.get<Part>("parts", item.part_id);
+      if (p && p.status !== "lager") await t.put("parts", { ...p, status: "lager", updated_at: now() });
+    }
+    for (const a of await t.byIndex<Attachment>("attachments", "owner", `sale:${saleId}`)) await t.delete("attachments", a.id);
+    for (const i of mine) await t.deleteTestInvoice(i.id);
+    await t.delete("sales", saleId);
+    let nextNumber: number | null = null;
+    if (mine.length) {
+      const lowest = Math.min(...mine.map((i) => runningNumber(i.number)!));
+      await t.put("invoice_counter", { year: COUNTER_KEY, last_no: lowest - 1 });
+      nextNumber = lowest;
+    }
+    await t.audit("testverkauf_entfernt", "sale", saleId, {
+      buyer: sale.buyer_name, invoices: mine.map((i) => ({ number: i.number, sha: i.pdf_sha256, issued_at: i.issued_at, total: i.total_cents })),
+    });
+    return { removed: mine.map((i) => i.number), nextNumber };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Import bestehender Rechnungen: Das PDF bleibt unverändert, eine neue Nummer gibt es nicht.
 // ---------------------------------------------------------------------------
 

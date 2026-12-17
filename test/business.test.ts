@@ -1,10 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { FORMS, renderForm } from "../src/lib/forms";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { backupStatus, buildBackup, buildInvoiceExport, markBackupDone, parseInvoiceImport, replaceWithBackup, restoreBackup, syncSignature } from "../src/lib/backup";
 import {
-  addAttachment, cancelInvoice, createInvoice, createPart, createSale, deleteAttachment, deletePart, deleteSale, importInvoices, invoicesCsv, itemDescription, loadSettings, saveSettings, sha256Hex, sortStock,
+  addAttachment, cancelInvoice, createInvoice, removeTestSale, testRemovalBlocker, createPart, createSale, deleteAttachment, deletePart, deleteSale, importInvoices, invoicesCsv, itemDescription, loadSettings, saveSettings, sha256Hex, sortStock,
   type ImportInvoice, type PartInput, type SaleInput,
 } from "../src/lib/business";
 import { adText } from "../src/lib/adtext";
@@ -139,6 +139,55 @@ describe("Storno", () => {
     const stornoId = await cancelInvoice(invoiceId, "Fehler", false);
     await expect(cancelInvoice(invoiceId, "nochmal", false)).rejects.toThrow(/Bereits storniert/);
     await expect(cancelInvoice(stornoId, "nochmal", false)).rejects.toThrow(/nicht storniert werden/);
+  });
+});
+
+describe("Testverkauf ganz entfernen", () => {
+  it("entfernt Verkauf und Rechnungen, bucht Teile zurück und vergibt die Nummern neu", async () => {
+    const a = await invoicedSale();
+    await cancelInvoice(a.invoiceId, "Test", true);
+    const b = await invoicedSale();
+    await cancelInvoice(b.invoiceId, "Test", false);
+    expect((await all<Invoice>("invoices")).map((i) => i.number)).toEqual([no(8), no(9), no(10), no(11)]);
+    // erst der spätere, sonst entstünde eine Lücke
+    expect(await testRemovalBlocker(a.saleId)).toMatch(/zuerst/);
+    await expect(removeTestSale(a.saleId)).rejects.toThrow(/zuerst/);
+    expect(await removeTestSale(b.saleId)).toEqual({ removed: [no(10), no(11)], nextNumber: 10 });
+    expect((await get<Part>("parts", b.partId))!.status).toBe("lager");
+    expect(await removeTestSale(a.saleId)).toEqual({ removed: [no(8), no(9)], nextNumber: 8 });
+    expect(await all("invoices")).toHaveLength(0);
+    expect(await all("sales")).toHaveLength(0);
+    const audit = await all<AuditEntry>("audit");
+    expect(audit.filter((x) => x.action === "testverkauf_entfernt")).toHaveLength(2);
+    // nächster echter Verkauf beginnt wieder bei 8
+    const c = await invoicedSale();
+    expect((await get<Invoice>("invoices", c.invoiceId))!.number).toBe(no(8));
+  });
+
+  it("geht auch ohne Storno, aber nicht bei alten Rechnungen", async () => {
+    const a = await invoicedSale();
+    expect(await testRemovalBlocker(a.saleId)).toBeNull();
+    const real = Date.now();
+    const spy = vi.spyOn(Date, "now").mockReturnValue(real + 49 * 3_600_000);
+    expect(await testRemovalBlocker(a.saleId)).toMatch(/älter/);
+    spy.mockRestore();
+  });
+
+  it("anderes Gerät übernimmt die Entfernung beim Abgleich, aber nur für genau diese Rechnungen", async () => {
+    const a = await invoicedSale();
+    const withInvoice = await buildBackup(); // Stand des anderen Geräts: hat die Rechnung
+    await removeTestSale(a.saleId);
+    const afterRemoval = await buildBackup();
+    // Gerät 2 hat noch die Rechnung
+    await resetForTests();
+    await restoreBackup(await withInvoice.file.arrayBuffer());
+    expect(await all("invoices")).toHaveLength(1);
+    await replaceWithBackup(await afterRemoval.file.arrayBuffer());
+    expect(await all("invoices")).toHaveLength(0);
+    // eine echte, nicht entfernte Rechnung schützt weiterhin
+    await setupSeller();
+    await invoicedSale();
+    await expect(replaceWithBackup(await afterRemoval.file.arrayBuffer())).rejects.toThrow(/Rechnung/);
   });
 });
 

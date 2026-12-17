@@ -77,6 +77,13 @@ export class Tx {
     if (APPEND_ONLY.has(store)) throw new Error(`GoBD: Löschen auf ${store} ist nicht erlaubt (unveränderbares Archiv)`);
     return req(this.t.objectStore(store).delete(key));
   }
+  /**
+   * Einzige Ausnahme vom Archiv: Rechnungen eines Testverkaufs, die niemand bekommen hat (siehe removeTestSale).
+   * Die Prüfung, ob das erlaubt ist, liegt dort; hier wird nur gelöscht.
+   */
+  deleteTestInvoice(key: IDBValidKey): Promise<undefined> {
+    return req(this.t.objectStore("invoices").delete(key));
+  }
   byIndex<T>(store: StoreName, index: string, key: IDBValidKey): Promise<T[]> {
     return req(this.t.objectStore(store).index(index).getAll(key));
   }

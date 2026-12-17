@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { cancelInvoice, createInvoice, createSale, deleteSale, itemDescription, loadSettings, sortStock } from "../lib/business";
+import { cancelInvoice, createInvoice, createSale, deleteSale, itemDescription, loadSettings, removeTestSale, sortStock, testRemovalBlocker, TEST_REMOVAL_HOURS } from "../lib/business";
 import { Documents, WarrantyDocument } from "./Documents";
 import { all, byIndex, get } from "../lib/db";
 import { pdfFile, saveFile } from "../lib/device";
@@ -210,11 +210,11 @@ export function SaleDetail({ id }: { id: number }) {
   const UNDO_REASON = "Verkauf rückgängig gemacht";
   const [stornoError, setStornoError] = useState<string | null>(null);
   const { data, reload } = useData(async () => {
-    const [sale, invoices] = await Promise.all([get<Sale>("sales", id), byIndex<Invoice>("invoices", "sale_id", id)]);
-    return { sale, invoices: invoices.sort((a, b) => a.id - b.id) };
+    const [sale, invoices, testBlocker] = await Promise.all([get<Sale>("sales", id), byIndex<Invoice>("invoices", "sale_id", id), testRemovalBlocker(id)]);
+    return { sale, invoices: invoices.sort((a, b) => a.id - b.id), testBlocker };
   }, [id]);
   if (!data) return null;
-  const { sale, invoices } = data;
+  const { sale, invoices, testBlocker } = data;
   if (!sale) return <><h1>Verkauf nicht gefunden</h1><Link to="/verkaeufe">Zurück zur Liste</Link></>;
 
   const cancelled = new Set(invoices.filter((i) => i.cancels_invoice_id).map((i) => i.cancels_invoice_id));
@@ -364,6 +364,25 @@ export function SaleDetail({ id }: { id: number }) {
           </div>
         )}
       </div>
+
+      {invoices.length > 0 && (testBlocker === null || /zuerst/.test(testBlocker)) && (
+        <div className="card">
+          <strong>Nur ein Test? Ganz entfernen</strong>
+          <p className="hint">
+            Für Testverkäufe, deren Rechnung niemand bekommen hat: Verkauf und Rechnungen ({invoices.map((i) => i.number).join(", ")}) verschwinden,
+            als wäre nichts passiert, die Teile kommen zurück ins Lager und der nächste Verkauf bekommt wieder die Nummer {invoices[0].number.slice(-5).replace(/^0+/, "")}.
+            Geht nur für die neuesten Rechnungen und bis {TEST_REMOVAL_HOURS} Stunden danach. Bei echten Verkäufen „Verkauf rückgängig machen“ nutzen.
+          </p>
+          {testBlocker && <div className="notice warn">{testBlocker}</div>}
+          <button type="button" className="danger wide" disabled={busy || testBlocker !== null} onClick={() => {
+            if (!window.confirm(`Testverkauf #${sale.id} mit ${invoices.map((i) => i.number).join(", ")} ganz entfernen?\n\nNur wenn die Rechnung niemand bekommen hat. Das lässt sich nicht zurücknehmen.`)) return;
+            void run(async () => {
+              const r = await removeTestSale(sale.id);
+              go("/verkaeufe", { ok: `Testverkauf entfernt${r.removed.length ? ` (${r.removed.join(", ")})` : ""}. Der nächste Verkauf bekommt die Nummer ${r.nextNumber}.` });
+            });
+          }}>Testverkauf ganz entfernen</button>
+        </div>
+      )}
 
       {invoices.length === 0 && (
         <button type="button" className="danger wide" disabled={busy} onClick={() => {

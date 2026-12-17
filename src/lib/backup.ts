@@ -237,7 +237,10 @@ export async function replaceWithBackup(zipData: ArrayBuffer): Promise<{ parts: 
   const p = await parseBackup(zipData);
   const [localInvoices, localAudit] = await Promise.all([all<Invoice>("invoices"), all<AuditEntry>("audit")]);
   const remoteInv = new Map(p.invoices.map((i) => [i.number, i.pdf_sha256]));
-  const missingInv = localInvoices.filter((i) => remoteInv.get(i.number) !== i.pdf_sha256);
+  // Auf dem anderen Gerät ausdrücklich als Testverkauf entfernte Rechnungen dürfen hier wegfallen – aber nur genau diese (Nummer, Prüfsumme, Zeitpunkt).
+  const removedAsTest = new Set(p.d.audit.filter((a) => a.action === "testverkauf_entfernt")
+    .flatMap((a) => ((a.details?.invoices ?? []) as { number: string; sha: string; issued_at: string }[]).map((x) => `${x.number}|${x.sha}|${x.issued_at}`)));
+  const missingInv = localInvoices.filter((i) => remoteInv.get(i.number) !== i.pdf_sha256 && !removedAsTest.has(`${i.number}|${i.pdf_sha256}|${i.issued_at}`));
   const remoteAudit = new Map(p.d.audit.map((a) => [a.id, `${a.at}|${a.action}`]));
   // Ein früheres Einspielen auf diesem Gerät ist keine eigene Änderung.
   const missingAudit = localAudit.filter((a) => a.action !== "sicherung_eingespielt" && remoteAudit.get(a.id) !== `${a.at}|${a.action}`);
