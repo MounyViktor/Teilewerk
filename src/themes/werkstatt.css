@@ -34,7 +34,7 @@
 .tw .filters input { flex: 1 1 100%; min-width: 0; }
 
 /* Eingaben (zusätzliche Typen, die Budgetwerk sonst nicht nutzt) */
-.tw input[type=text], .tw input[type=email], .tw input[type=search], .tw input[type=date], .tw input[type=datetime-local],
+.tw input[type=text], .tw input[type=url], .tw input[type=email], .tw input[type=search], .tw input[type=date], .tw input[type=datetime-local],
 .tw input[type=number], .tw input[type=tel], .tw select, .tw textarea {
   width: 100%; min-height: 46px; padding: 10px 13px; border: 1px solid #333; border-radius: 14px;
   background-color: var(--tw-field); color: var(--tw-text); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;

@@ -161,6 +161,12 @@ export interface Expense {
   description: string;
   total_cents: number;
   note: string;
+  /** Wofür die Ausgabe war, z. B. „Yamaha Neos“. Fehlt bei älteren Einträgen. */
+  vehicle?: string;
+  /** Rechnungs- oder Bestellnummer des Belegs. */
+  reference?: string;
+  /** Link zur Rechnung, z. B. zur E-Mail oder zum Kundenkonto des Shops. */
+  link?: string;
   created_at: string;
   updated_at: string;
 }

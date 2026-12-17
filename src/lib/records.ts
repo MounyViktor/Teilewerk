@@ -5,7 +5,7 @@ import { all, tx, type Tx } from "./db";
 import { parseEuro, todayBerlin } from "./format";
 import {
   CONTRACT_TYPE_LABEL, EXPENSE_CATEGORY_LABEL,
-  type Attachment, type Contract, type ContractType, type Expense, type ExpenseCategory,
+  type Attachment, type Contract, type ContractType, type Expense, type ExpenseCategory, type Part,
 } from "./types";
 
 const now = () => new Date().toISOString();
@@ -25,6 +25,34 @@ async function dropDocs(t: Tx, owner: string) {
 
 export interface ExpenseInput {
   date: string; category: ExpenseCategory; supplier: string; description: string; amount: string; note: string;
+  vehicle?: string; reference?: string; link?: string;
+}
+
+/** Verweise einer Ausgabe: wofür, Belegnummer, Link zur Rechnung. Leere Angaben fallen weg. */
+export function readReferences(i: { vehicle?: string; reference?: string; link?: string }, label = "") {
+  const vehicle = (i.vehicle ?? "").trim();
+  const reference = (i.reference ?? "").trim();
+  const link = (i.link ?? "").trim();
+  if (link && !/^https?:\/\/\S+$/i.test(link)) throw new UserError(`${label}Der Link zur Rechnung muss mit https:// beginnen.`);
+  return { vehicle, reference, link };
+}
+
+/**
+ * Fahrzeuge für die Auswahl „Wofür“: Roller aus dem Lager, angekaufte Roller aus den Ausgaben
+ * („Ankauf Roller Yamaha Neos“) und alles, was schon einmal eingetragen wurde.
+ */
+export function knownVehicles(parts: Part[], expenses: Expense[]): string[] {
+  const names = new Map<string, string>();
+  const add = (n: string | undefined) => {
+    const v = (n ?? "").trim();
+    if (v && !names.has(v.toLowerCase())) names.set(v.toLowerCase(), v);
+  };
+  for (const p of parts) if (p.kind === "roller") add(p.title);
+  for (const e of expenses) {
+    if (e.category === "roller") add(e.description.replace(/^ankauf\s+(roller\s+|motorrad\s+)?/i, ""));
+    add(e.vehicle);
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b, "de"));
 }
 
 function readExpense(i: ExpenseInput) {
@@ -34,7 +62,7 @@ function readExpense(i: ExpenseInput) {
   if (!supplier) throw new UserError("Bitte angeben, wo du gekauft hast.");
   const total_cents = parseEuro(i.amount);
   if (total_cents === null) throw new UserError("Bitte einen gültigen Betrag angeben, z. B. 35 oder 12,50.");
-  return { date: i.date, category: i.category, supplier, description: i.description.trim(), total_cents, note: i.note.trim() };
+  return { date: i.date, category: i.category, supplier, description: i.description.trim(), total_cents, note: i.note.trim(), ...readReferences(i) };
 }
 
 export async function createExpense(i: ExpenseInput, docs: NewDocument[]): Promise<number> {
@@ -77,10 +105,11 @@ export async function expensesCsv(year: number, attachments?: Attachment[]): Pro
   const [expenses, docs] = await Promise.all([all<Expense>("expenses"), attachments ?? all<Attachment>("attachments")]);
   const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
   const lines = [
-    ["Datum", "Kategorie", "Lieferant", "Beschreibung", "Betrag EUR (brutto)", "Belege"].join(";"),
+    ["Datum", "Kategorie", "Lieferant", "Beschreibung", "Betrag EUR (brutto)", "Belege", "Wofür", "Beleg-Nr.", "Link"].join(";"),
     ...expenses.filter((e) => yearOf(e.date) === year).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id).map((e) => [
       e.date.split("-").reverse().join("."), EXPENSE_CATEGORY_LABEL[e.category], esc(e.supplier), esc(e.description), money(e.total_cents),
       docs.filter((d) => d.owner === `expense:${e.id}`).length,
+      esc(e.vehicle ?? ""), esc(e.reference ?? ""), esc(e.link ?? ""),
     ].join(";")),
   ];
   return "﻿" + lines.join("\r\n");
@@ -110,10 +139,15 @@ export async function buildExpenseExport(year: number): Promise<{ file: File; co
 
 export interface ImportExpense {
   date: string; category: ExpenseCategory; supplier: string; description: string; total_cents: number; note: string;
-  receipt: NewDocument;
+  vehicle?: string; reference?: string; link?: string;
+  /** Version 1 verlangt einen Beleg, ab Version 2 darf er fehlen und wird später ergänzt. */
+  receipt?: NewDocument;
 }
 
-/** Liest eine Import-Datei: ausgaben.json mit den Eckdaten, dazu je Ausgabe ein Beleg. */
+/**
+ * Liest eine Import-Datei: ausgaben.json mit den Eckdaten, dazu je Ausgabe ein Beleg.
+ * Version 2 kennt zusätzlich die Verweise vehicle, reference und link.
+ */
 export function parseExpenseImport(zipData: ArrayBuffer): ImportExpense[] {
   const invalid = () => new UserError("Diese Datei ist keine gültige Import-Datei für Ausgaben.");
   let files: Record<string, Uint8Array>;
@@ -123,22 +157,34 @@ export function parseExpenseImport(zipData: ArrayBuffer): ImportExpense[] {
     throw invalid();
   }
   if (!files["ausgaben.json"]) throw invalid();
-  let m: { format?: string; version?: number; expenses?: (Omit<ImportExpense, "receipt"> & { file: string; receipt_name: string })[] };
+  let m: { format?: string; version?: number; expenses?: (Omit<ImportExpense, "receipt"> & { file?: string; receipt_name?: string })[] };
   try {
     m = JSON.parse(strFromU8(files["ausgaben.json"]));
   } catch {
     throw invalid();
   }
-  if (m.format !== "teilewerk-ausgaben-import" || m.version !== 1 || !Array.isArray(m.expenses)) throw invalid();
+  if (m.format !== "teilewerk-ausgaben-import" || (m.version !== 1 && m.version !== 2) || !Array.isArray(m.expenses)) throw invalid();
+  const v1 = m.version === 1;
   return m.expenses.map(({ file, receipt_name, ...e }) => {
-    const content = files[file];
+    const base = v1 ? { ...e, vehicle: undefined, reference: undefined, link: undefined } : e;
+    if (!file && !v1) return { ...base, note: e.note ?? "" };
+    const content = file ? files[file] : undefined;
     if (!content) throw new UserError(`In der Datei fehlt der Beleg zu ${e.supplier} vom ${e.date}.`);
     const data = content.buffer.slice(content.byteOffset, content.byteOffset + content.byteLength) as ArrayBuffer;
-    return { ...e, note: e.note ?? "", receipt: { name: receipt_name, type: "application/pdf", data } };
+    return { ...base, note: e.note ?? "", receipt: { name: receipt_name || file!, type: "application/pdf", data } };
   });
 }
 
 const expenseKey = (e: { date: string; supplier: string; total_cents: number }) => `${e.date}|${e.supplier.toLowerCase()}|${e.total_cents}`;
+
+/**
+ * Gleich ist eine Ausgabe mit demselben Tag, Laden und Betrag. Haben beide eine Belegnummer,
+ * muss auch die stimmen: zwei Bestellungen gleicher Höhe am selben Tag bleiben getrennt.
+ */
+function sameExpense(a: { date: string; supplier: string; total_cents: number; reference?: string }, b: typeof a) {
+  if (expenseKey(a) !== expenseKey(b)) return false;
+  return !a.reference || !b.reference || a.reference.trim().toLowerCase() === b.reference.trim().toLowerCase();
+}
 
 /** Alles oder nichts bei ungültigen Angaben. Schon vorhandene Ausgaben werden übersprungen, nie überschrieben. */
 export async function importExpenses(items: ImportExpense[]): Promise<{ imported: number; skipped: number }> {
@@ -151,23 +197,23 @@ export async function importExpenses(items: ImportExpense[]): Promise<{ imported
     if (!(i.category in EXPENSE_CATEGORY_LABEL)) throw new UserError(`${label}: Kategorie ungültig.`);
     if (!supplier) throw new UserError("Bei einer Ausgabe fehlt, wo gekauft wurde.");
     if (!Number.isInteger(i.total_cents) || i.total_cents < 0) throw new UserError(`${label}: Betrag ungültig.`);
-    if (new TextDecoder().decode(i.receipt.data.slice(0, 5)) !== "%PDF-") throw new UserError(`${label}: Der Beleg ist kein PDF.`);
-    return { ...i, supplier };
+    if (i.receipt && new TextDecoder().decode(i.receipt.data.slice(0, 5)) !== "%PDF-") throw new UserError(`${label}: Der Beleg ist kein PDF.`);
+    return { ...i, supplier, ...readReferences(i, `${label}: `) };
   });
   return tx(["expenses", "attachments", "audit"], "readwrite", async (t) => {
-    const known = new Set((await t.all<Expense>("expenses")).map(expenseKey));
+    const known: { date: string; supplier: string; total_cents: number; reference?: string }[] = await t.all<Expense>("expenses");
     let imported = 0;
     let skipped = 0;
     for (const p of prepared) {
-      if (known.has(expenseKey(p))) { skipped++; continue; }
-      known.add(expenseKey(p));
+      if (known.some((k) => sameExpense(k, p))) { skipped++; continue; }
+      known.push(p);
       const ts = now();
       const { receipt, ...e } = p;
       const id = await t.add("expenses", {
         date: e.date, category: e.category, supplier: e.supplier, description: (e.description ?? "").trim(), total_cents: e.total_cents,
-        note: (e.note ?? "").trim(), created_at: ts, updated_at: ts,
+        note: (e.note ?? "").trim(), vehicle: e.vehicle, reference: e.reference, link: e.link, created_at: ts, updated_at: ts,
       }) as number;
-      await addDocs(t, `expense:${id}`, [receipt]);
+      if (receipt) await addDocs(t, `expense:${id}`, [receipt]);
       await t.audit("ausgabe_importiert", "expense", id, { supplier: e.supplier, total: e.total_cents, date: e.date });
       imported++;
     }

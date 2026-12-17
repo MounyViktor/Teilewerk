@@ -13,7 +13,7 @@ import { renderInvoicePdf, renderWarrantyPdf } from "../src/lib/invoice-pdf";
 import { gewaehrleistungVereinbarung } from "../src/lib/legal";
 import { todayBerlin } from "../src/lib/format";
 import {
-  buildExpenseExport, createContract, createExpense, deleteContract, deleteExpense, expensesCsv, importExpenses, monthlyCosts, parseExpenseImport, updateContract, updateExpense,
+  buildExpenseExport, createContract, createExpense, deleteContract, deleteExpense, expensesCsv, importExpenses, knownVehicles, monthlyCosts, parseExpenseImport, updateContract, updateExpense,
   type ContractInput, type ExpenseInput,
 } from "../src/lib/records";
 import { EMPTY_SETTINGS, type Attachment, type AuditEntry, type Contract, type Expense, type ExpenseCategory, type Invoice, type Part } from "../src/lib/types";
@@ -496,6 +496,74 @@ describe("Import bestehender Ausgaben", () => {
     expect(() => parseExpenseImport(zipOf([entry()], false))).toThrow(/fehlt der Beleg/);
     expect(() => parseExpenseImport(new TextEncoder().encode("x").buffer as ArrayBuffer)).toThrow(/keine gültige/);
     expect(() => parseExpenseImport(zipSync({ "rechnungen.json": strToU8("{}") }).buffer as ArrayBuffer)).toThrow(/keine gültige/);
+  });
+});
+
+describe("Verweise bei Ausgaben", () => {
+  const pdf = () => new TextEncoder().encode("%PDF-1.4 bestellung");
+  const v2 = (expenses: object[], files: Record<string, Uint8Array> = { "b.pdf": pdf() }) => zipSync({
+    "ausgaben.json": strToU8(JSON.stringify({ format: "teilewerk-ausgaben-import", version: 2, expenses })),
+    ...files,
+  }).buffer as ArrayBuffer;
+  const sa = (over: object = {}) => ({
+    date: "2026-08-22", category: "teile_neu", supplier: "Scooter-Attack", description: "Tachoantrieb", total_cents: 2990, note: "",
+    vehicle: "Yamaha Neos", reference: "3400912217", link: "https://mail.google.com/mail/#all/abc", file: "b.pdf", receipt_name: "SA.pdf", ...over,
+  });
+
+  it("speichert Wofür, Belegnummer und Link beim Anlegen und Bearbeiten", async () => {
+    const id = await createExpense({ date: "2026-09-01", category: "teile_neu", supplier: "Amazon", description: "Relais", amount: "12,55", note: "",
+      vehicle: " Yamaha Neos ", reference: "304-1", link: "https://www.amazon.de/x" }, []);
+    let e = (await get<Expense>("expenses", id))!;
+    expect([e.vehicle, e.reference, e.link]).toEqual(["Yamaha Neos", "304-1", "https://www.amazon.de/x"]);
+    await updateExpense(id, { date: "2026-09-01", category: "teile_neu", supplier: "Amazon", description: "Relais", amount: "12,55", note: "", vehicle: "", reference: "304-1", link: "" });
+    e = (await get<Expense>("expenses", id))!;
+    expect([e.vehicle, e.link]).toEqual(["", ""]);
+    await expect(createExpense({ date: "2026-09-01", category: "teile_neu", supplier: "A", description: "", amount: "1", note: "", link: "javascript:alert(1)" }, []))
+      .rejects.toThrow(/https/);
+  });
+
+  it("schreibt die Verweise in die CSV", async () => {
+    await createExpense({ date: "2026-09-01", category: "teile_neu", supplier: "Amazon", description: "Relais", amount: "12,55", note: "",
+      vehicle: "Yamaha Neos", reference: "304-1", link: "https://www.amazon.de/x" }, []);
+    const csv = await expensesCsv(2026);
+    expect(csv).toContain("Wofür;Beleg-Nr.;Link");
+    expect(csv).toContain('12,55;0;"Yamaha Neos";"304-1";"https://www.amazon.de/x"');
+  });
+
+  it("importiert Version 2 mit Verweisen, auch ohne Beleg", async () => {
+    const r = await importExpenses(parseExpenseImport(v2([sa(), sa({ reference: "3400919908", date: "2026-09-01", total_cents: 2240, file: undefined, vehicle: "" })])));
+    expect(r).toEqual({ imported: 2, skipped: 0 });
+    const list = (await all<Expense>("expenses")).sort((a, b) => a.date.localeCompare(b.date));
+    expect([list[0].vehicle, list[0].reference, list[0].link]).toEqual(["Yamaha Neos", "3400912217", "https://mail.google.com/mail/#all/abc"]);
+    const docs = await all<Attachment>("attachments");
+    expect(docs).toHaveLength(1);
+    expect(docs[0].owner).toBe(`expense:${list[0].id}`);
+  });
+
+  it("trennt gleiche Beträge am selben Tag über die Bestellnummer und überspringt echte Doppel", async () => {
+    const zip = v2([sa(), sa({ reference: "999", description: "zweite Bestellung" })]);
+    expect(await importExpenses(parseExpenseImport(zip))).toEqual({ imported: 2, skipped: 0 });
+    expect(await importExpenses(parseExpenseImport(zip))).toEqual({ imported: 0, skipped: 2 });
+    // Von Hand angelegt ohne Nummer: zählt als schon vorhanden
+    await resetForTests();
+    await createExpense({ date: "2026-08-22", category: "teile_neu", supplier: "scooter-attack", description: "", amount: "29,90", note: "" }, []);
+    expect(await importExpenses(parseExpenseImport(v2([sa()])))).toEqual({ imported: 0, skipped: 1 });
+  });
+
+  it("lehnt ungültige Links ab und importiert dann nichts", async () => {
+    await expect(importExpenses(parseExpenseImport(v2([sa(), sa({ reference: "2", link: "ftp://x" })])))).rejects.toThrow(/https/);
+    expect(await all("expenses")).toHaveLength(0);
+  });
+
+  it("kennt Fahrzeuge aus Lager, Ankäufen und früheren Einträgen", () => {
+    const parts = [{ kind: "roller", title: "Kymco Super 8" }, { kind: "teil", title: "Spiegel" }] as Part[];
+    const ex = [
+      { category: "roller", description: "Ankauf Roller Yamaha Neos" },
+      { category: "roller", description: "Ankauf Motorrad Suzuki GN125" },
+      { category: "teile_neu", description: "x", vehicle: "yamaha neos" },
+      { category: "teile_neu", description: "x", vehicle: "Yamaha XT600" },
+    ] as Expense[];
+    expect(knownVehicles(parts, ex)).toEqual(["Kymco Super 8", "Suzuki GN125", "Yamaha Neos", "Yamaha XT600"]);
   });
 });
 

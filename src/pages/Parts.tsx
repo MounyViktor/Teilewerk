@@ -7,7 +7,7 @@ import { all, byIndex, get } from "../lib/db";
 import { saveFile } from "../lib/device";
 import { date, dateTime, euro } from "../lib/format";
 import { gewaehrleistungChatNachricht } from "../lib/legal";
-import { CONDITION_LABEL, STATUS_LABEL, type Condition, type Part, type PartStatus, type Photo, type Sale, type Vehicle } from "../lib/types";
+import { CONDITION_LABEL, STATUS_LABEL, type Condition, type Expense, type Part, type PartStatus, type Photo, type Sale, type Vehicle } from "../lib/types";
 import { CopyButton, JpegImage, Link, Notice, PhotoPicker, useAction, useApp, useData } from "../ui";
 import { Documents } from "./Documents";
 
@@ -305,6 +305,7 @@ export function PartDetail({ id }: { id: number }) {
         </div>
       </div>
 
+      {part.kind === "roller" && <VehicleExpenses title={part.title} />}
       <h2>Dokumente</h2>
       <Documents owner={`part:${part.id}`} hint={part.kind === "roller" ? "Zum Beispiel Papiere, Gutachten oder Ankaufbeleg." : undefined} />
 
@@ -348,6 +349,29 @@ export function PartDetail({ id }: { id: number }) {
           void run(async () => { await deletePart(part.id); go("/teile", { ok: `${what} gelöscht.` }); });
         }}>{part.kind === "roller" ? "Roller löschen" : "Teil löschen"}</button>
       )}
+    </>
+  );
+}
+
+/** Ausgaben, die bei „Wofür“ auf diesen Roller verweisen. */
+function VehicleExpenses({ title }: { title: string }) {
+  const key = title.trim().toLowerCase();
+  const { data } = useData(async () => (await all<Expense>("expenses"))
+    .filter((e) => e.vehicle?.trim().toLowerCase() === key)
+    .sort((a, b) => a.date.localeCompare(b.date)), [key]);
+  if (!data?.length) return null;
+  return (
+    <>
+      <h2>Ausgaben für dieses Fahrzeug</h2>
+      <div className="card list">
+        {data.map((e) => (
+          <Link key={e.id} to={`/ausgaben/${e.id}`} className="listrow">
+            <span><strong>{e.supplier}</strong><span className="muted small block">{date(e.date)}{e.description && ` · ${e.description}`}</span></span>
+            <strong style={{ whiteSpace: "nowrap" }}>{euro(e.total_cents)}</strong>
+          </Link>
+        ))}
+        <div className="spread small" style={{ paddingTop: 8 }}><span>Zusammen</span><strong>{euro(data.reduce((a, e) => a + e.total_cents, 0))}</strong></div>
+      </div>
     </>
   );
 }

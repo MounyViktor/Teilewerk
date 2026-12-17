@@ -2,8 +2,8 @@ import { useState, type FormEvent } from "react";
 import { all, get } from "../lib/db";
 import { saveFile } from "../lib/device";
 import { date, euro, todayBerlin } from "../lib/format";
-import { buildExpenseExport, createExpense, deleteExpense, importExpenses, parseExpenseImport, updateExpense, type ExpenseInput } from "../lib/records";
-import { EXPENSE_CATEGORY_LABEL, type Expense, type ExpenseCategory } from "../lib/types";
+import { buildExpenseExport, createExpense, deleteExpense, importExpenses, knownVehicles, parseExpenseImport, updateExpense, type ExpenseInput } from "../lib/records";
+import { EXPENSE_CATEGORY_LABEL, type Expense, type ExpenseCategory, type Part } from "../lib/types";
 import { Link, Notice, useAction, useApp, useData } from "../ui";
 import { DocPicker, Documents, type PickedDoc } from "./Documents";
 
@@ -14,13 +14,17 @@ export function ExpensesList() {
   const { busy, run } = useAction();
   const [year, setYear] = useState(todayBerlin().slice(0, 4));
   const [category, setCategory] = useState("alle");
+  const [vehicle, setVehicle] = useState("alle");
   const [exported, setExported] = useState<{ file: File; count: number; receipts: number } | null>(null);
   const { data, reload } = useData(() => all<Expense>("expenses"));
   const expenses = data ?? [];
   const years = [...new Set([todayBerlin().slice(0, 4), ...expenses.map((e) => e.date.slice(0, 4))])].sort().reverse();
   const ofYear = expenses.filter((e) => e.date.startsWith(year));
+  const vehiclesOfYear = [...new Set(ofYear.map((e) => e.vehicle?.trim()).filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b, "de"));
   const list = ofYear.filter((e) => category === "alle" || e.category === category)
+    .filter((e) => vehicle === "alle" || (vehicle === "ohne" ? !e.vehicle?.trim() : e.vehicle?.trim() === vehicle))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  const listSum = list.reduce((a, e) => a + e.total_cents, 0);
   const sum = ofYear.reduce((a, e) => a + e.total_cents, 0);
   const perCategory = CATEGORIES
     .map(([k, label]) => ({ k, label, cents: ofYear.filter((e) => e.category === k).reduce((a, e) => a + e.total_cents, 0) }))
@@ -42,6 +46,13 @@ export function ExpensesList() {
           <option value="alle">Alle Kategorien</option>
           {CATEGORIES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
+        {vehiclesOfYear.length > 0 && (
+          <select value={vehicle} onChange={(e) => setVehicle(e.target.value)} aria-label="Wofür">
+            <option value="alle">Alle Fahrzeuge</option>
+            {vehiclesOfYear.map((v) => <option key={v} value={v}>{v}</option>)}
+            <option value="ohne">Ohne Fahrzeug (allgemein)</option>
+          </select>
+        )}
       </div>
       <div className="card">
         <div className="muted">Ausgaben {year}</div>
@@ -51,13 +62,16 @@ export function ExpensesList() {
         ))}
       </div>
       {data && list.length === 0 && <p className="onred">Keine Ausgaben gefunden. Tippe auf „+ Ausgabe“.</p>}
+      {list.length > 0 && (category !== "alle" || vehicle !== "alle") && (
+        <p className="onred small">{list.length} Ausgabe(n) in dieser Auswahl: <strong>{euro(listSum)}</strong></p>
+      )}
       {list.length > 0 && (
         <div className="card list">
           {list.map((e) => (
             <Link key={e.id} to={`/ausgaben/${e.id}`} className="listrow">
               <span>
                 <strong>{e.supplier}</strong>
-                <span className="muted small block">{date(e.date)} · {EXPENSE_CATEGORY_LABEL[e.category]}{e.description && ` · ${e.description}`}</span>
+                <span className="muted small block">{date(e.date)} · {EXPENSE_CATEGORY_LABEL[e.category]}{e.vehicle && ` · für ${e.vehicle}`}{e.description && ` · ${e.description}`}</span>
               </span>
               <strong style={{ whiteSpace: "nowrap" }}>{euro(e.total_cents)}</strong>
             </Link>
@@ -108,13 +122,17 @@ export function ExpensesList() {
 function readForm(e: FormEvent<HTMLFormElement>): ExpenseInput {
   const fd = new FormData(e.currentTarget);
   const s = (k: string) => String(fd.get(k) ?? "");
-  return { date: s("date"), category: s("category") as ExpenseCategory, supplier: s("supplier"), description: s("description"), amount: s("amount"), note: s("note") };
+  return {
+    date: s("date"), category: s("category") as ExpenseCategory, supplier: s("supplier"), description: s("description"), amount: s("amount"), note: s("note"),
+    vehicle: s("vehicle"), reference: s("reference"), link: s("link"),
+  };
 }
 
 export interface ExpensePrefill { category?: ExpenseCategory; supplier?: string; description?: string }
 
 function ExpenseFields({ expense: x, prefill: p }: { expense?: Expense; prefill?: ExpensePrefill }) {
   const amount = x ? (x.total_cents / 100).toFixed(2).replace(".", ",") : "";
+  const { data: vehicles } = useData(async () => knownVehicles(await all<Part>("parts"), await all<Expense>("expenses")));
   return (
     <>
       <div className="field"><label htmlFor="category">Kategorie *</label>
@@ -131,6 +149,15 @@ function ExpenseFields({ expense: x, prefill: p }: { expense?: Expense; prefill?
         <input id="supplier" name="supplier" type="text" required defaultValue={x?.supplier ?? p?.supplier} placeholder="z. B. OBI, Kleinanzeigen, roller.com" /></div>
       <div className="field"><label htmlFor="description">Was wurde gekauft?</label>
         <input id="description" name="description" type="text" defaultValue={x?.description ?? p?.description} placeholder="z. B. Vergaser Kymco Agility" /></div>
+      <div className="field"><label htmlFor="vehicle">Wofür (Fahrzeug)</label>
+        <input id="vehicle" name="vehicle" type="text" list="vehicle-list" defaultValue={x?.vehicle} placeholder="z. B. Yamaha Neos, leer = allgemein" />
+        <datalist id="vehicle-list">{vehicles?.map((v) => <option key={v} value={v} />)}</datalist></div>
+      <div className="grid">
+        <div className="field"><label htmlFor="reference">Rechnungs- / Bestellnr.</label>
+          <input id="reference" name="reference" type="text" defaultValue={x?.reference} placeholder="z. B. 3400912217" /></div>
+        <div className="field"><label htmlFor="link">Link zur Rechnung</label>
+          <input id="link" name="link" type="url" inputMode="url" defaultValue={x?.link} placeholder="https://…" /></div>
+      </div>
       <div className="field"><label htmlFor="note">Notiz</label>
         <textarea id="note" name="note" defaultValue={x?.note} /></div>
     </>
@@ -168,7 +195,7 @@ export function NewExpense({ prefill }: { prefill?: ExpensePrefill }) {
 export function ExpenseDetail({ id }: { id: number }) {
   const { go, show } = useApp();
   const { busy, run } = useAction();
-  const { data, reload } = useData(async () => ({ expense: await get<Expense>("expenses", id) }), [id]);
+  const { data, reload } = useData(async () => ({ expense: await get<Expense>("expenses", id), parts: await all<Part>("parts") }), [id]);
   if (!data) return null;
   const x = data.expense;
   if (!x) return <><h1>Nicht gefunden</h1><Link className="onred" to="/ausgaben">Zurück zur Liste</Link></>;
@@ -181,6 +208,8 @@ export function ExpenseDetail({ id }: { id: number }) {
         <div className="stat">{euro(x.total_cents)}</div>
         <div className="muted">{EXPENSE_CATEGORY_LABEL[x.category]} · {date(x.date)}</div>
         {x.description && <p>{x.description}</p>}
+        <ExpenseReferences expense={x} parts={data.parts} />
+        {x.note && <p className="muted small" style={{ whiteSpace: "pre-wrap" }}>{x.note}</p>}
       </div>
       <h2>Belege</h2>
       <Documents owner={`expense:${x.id}`} hint="Foto vom Kassenbon oder Rechnung als PDF. Belege müssen aufbewahrt werden." />
@@ -198,5 +227,23 @@ export function ExpenseDetail({ id }: { id: number }) {
         void run(async () => { await deleteExpense(x.id); go("/ausgaben", { ok: "Ausgabe gelöscht." }); });
       }}>Ausgabe löschen</button>
     </>
+  );
+}
+
+/** Verweise einer Ausgabe: wofür sie war, Belegnummer und Link zur Rechnung. */
+function ExpenseReferences({ expense: x, parts }: { expense: Expense; parts: Part[] }) {
+  if (!x.vehicle && !x.reference && !x.link) return null;
+  const roller = x.vehicle ? parts.find((p) => p.kind === "roller" && p.title.trim().toLowerCase() === x.vehicle!.trim().toLowerCase()) : undefined;
+  return (
+    <div className="refs small">
+      {x.vehicle && (
+        <div className="spread"><span className="muted">Wofür</span>
+          {roller ? <Link to={`/teile/${roller.id}`}>{x.vehicle}</Link> : <strong>{x.vehicle}</strong>}</div>
+      )}
+      {x.reference && <div className="spread"><span className="muted">Rechnungs- / Bestellnr.</span><strong>{x.reference}</strong></div>}
+      {x.link && (
+        <a className="btn secondary wide" href={x.link} target="_blank" rel="noopener noreferrer" style={{ marginTop: 8 }}>Rechnung öffnen ↗</a>
+      )}
+    </div>
   );
 }

@@ -96,7 +96,7 @@ label { display: block; font-size: 14px; font-weight: 700; margin-bottom: 4px; }
 .block { display: block; }
 .muted { color: var(--muted); }
 /* 16 px verhindert, dass iOS beim Antippen eines Felds die Seite vergrößert. */
-input[type=text], input[type=email], input[type=search], input[type=date], input[type=datetime-local], select, textarea {
+input[type=text], input[type=url], input[type=email], input[type=search], input[type=date], input[type=datetime-local], select, textarea {
   width: 100%; min-height: 46px; padding: 10px 13px; border: 1.5px solid var(--line); border-radius: 14px;
   background-color: var(--white); color: var(--ink); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;
 }
@@ -166,3 +166,7 @@ td.num, th.num { text-align: right; white-space: nowrap; }
 .salepart:last-child { border-bottom: 0; }
 summary { cursor: pointer; font-weight: 700; min-height: 32px; }
 pre.box { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft); border-radius: 12px; padding: 12px; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; margin: 6px 0 0; }
+
+.refs { border-top: 1px solid var(--line, rgba(0,0,0,.12)); margin-top: 10px; padding-top: 8px; display: grid; gap: 4px; }
+.invrow strong { overflow-wrap: anywhere; }
+.invrow .row button { white-space: nowrap; flex-shrink: 0; }
